@@ -2,6 +2,8 @@ import {ref, readonly} from 'vue';
 import type {IProject, IProjectGroup} from '@/domain';
 import {EServerType} from '@/domain';
 import {useWebSocket} from '@/composables/useWebSocket';
+import {useMissingProject} from '@/composables/useMissingProject';
+import {ProjectPathMissingError} from '@/domain/services/missingPath';
 const PROJECTS_KEY = 'git-yak:projects';
 const GROUPS_KEY = 'git-yak:groups';
 const LAST_OPEN_PROJECT = 'git-yak:lastProjectId';
@@ -59,16 +61,34 @@ export function useProject() {
 	// `counted: false` is for opens the app makes on its own - restoring the last project on
 	// startup, or following a group filter to its first project. Counting those would rank a
 	// project by how often the app was launched rather than by how often it was chosen.
+	//
+	// A project whose folder is gone is not opened, counted or remembered as the last one: the
+	// open project stays, and the missing-project prompt asks what to do with the entry. The
+	// open itself then succeeds quietly - there is no error left to show.
 	async function openProject(project: IProject, {counted = true}: {counted?: boolean} = {}): Promise<void> {
-		const
-			openCount = (getProject(project.id)?.openCount ?? project.openCount ?? 0) + (counted ? 1 : 0),
-			updated = updateProject(project.id, {dateLastOpen: Date.now(), openCount});
+		try {
+			await connect(project);
+		}
+		catch (err: unknown) {
+			if (err instanceof ProjectPathMissingError) {
+				useMissingProject().request(getProject(project.id) ?? project);
+
+				return;
+			}
+
+			markOpened(project, counted);
+			throw err;
+		}
+
+		currentProject.value = markOpened(project, counted) ?? project;
+	}
+
+	function markOpened(project: IProject, counted: boolean): IProject | null {
+		const openCount = (getProject(project.id)?.openCount ?? project.openCount ?? 0) + (counted ? 1 : 0);
 
 		localStorage.setItem(LAST_OPEN_PROJECT, project.id);
 
-		await connect(project);
-
-		currentProject.value = updated ?? project;
+		return updateProject(project.id, {dateLastOpen: Date.now(), openCount});
 	}
 
 	function closeProject(): void {

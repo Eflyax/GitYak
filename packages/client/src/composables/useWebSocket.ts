@@ -6,6 +6,7 @@ import type {ITransportClient} from '@/infrastructure/ITransportClient';
 import {EConnectionStatus, ENetworkCommand} from '@/domain';
 import type {IProject} from '@/domain';
 import {useConnectionStatus} from '@/composables/useConnectionStatus';
+import {isMissingPathError, ProjectPathMissingError} from '@/domain/services/missingPath';
 
 const client = ref<ITransportClient | null>(null);
 const status = ref<EConnectionStatus>(EConnectionStatus.Idle);
@@ -15,6 +16,32 @@ const status = ref<EConnectionStatus>(EConnectionStatus.Idle);
 function closePrevious(previous: ITransportClient | null): void {
 	if (previous && previous !== client.value) {
 		sshConnectionPool.closeByClient(previous);
+	}
+}
+
+// How long an open waits to hear whether the folder exists. A server that is not reachable yet
+// queues the question until it is (or until the connection gives up, which can take a minute);
+// such a project opens as before and its views report what is wrong.
+const PATH_CHECK_TIMEOUT_MS = 2_000;
+
+// Only a definite "not there" counts: a folder that cannot be listed for another reason (no
+// permission, a worker without the command, no answer in time) is left for the repository
+// views to report.
+async function isPathMissing(transport: ITransportClient, path: string): Promise<boolean> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const noAnswer = new Promise<boolean>(resolve => {
+		timer = setTimeout(() => resolve(false), PATH_CHECK_TIMEOUT_MS);
+	});
+	const answer = transport.call(ENetworkCommand.BrowseFiles, {path}).then(
+		() => false,
+		(e: unknown) => isMissingPathError(e),
+	);
+
+	try {
+		return await Promise.race([answer, noAnswer]);
+	}
+	finally {
+		clearTimeout(timer);
 	}
 }
 
@@ -34,12 +61,28 @@ export function useWebSocket() {
 		try {
 			const newClient = await createTransport(project, {reportStatus: true});
 
+			// A project whose folder is gone opens nothing: the open project stays as it was
+			// and the caller asks what to do with the stale entry.
+			if (await isPathMissing(newClient, project.path)) {
+				if (newClient !== previous) {
+					sshConnectionPool.closeByClient(newClient);
+				}
+
+				useConnectionStatus().reset();
+				status.value = previous ? EConnectionStatus.Connected : EConnectionStatus.Disconnected;
+
+				throw new ProjectPathMissingError(project.path);
+			}
+
 			client.value = newClient;
 			closePrevious(previous);
 			status.value = EConnectionStatus.Connected;
 		}
 		catch (e) {
-			status.value = EConnectionStatus.Disconnected;
+			if (!(e instanceof ProjectPathMissingError)) {
+				status.value = EConnectionStatus.Disconnected;
+			}
+
 			throw e;
 		}
 	}

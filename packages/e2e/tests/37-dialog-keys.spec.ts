@@ -108,3 +108,32 @@ test('Settings and Activity Log open as modal windows', async ({page, repo, open
 	// The log's own heading is the modal title; the count and Clear stay with the table.
 	await expect(byTestId(page, 'activity-log-modal').locator('.n-card-header__main', {hasText: 'Activity Log'})).toHaveCount(1);
 });
+
+// The shortcut is registered from the browser's user agent, so a Mac one makes this run on any OS.
+test.describe('on macOS', () => {
+	test.use({userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36'});
+
+	test('⌘, opens the settings', async ({page, repo, openRepo}) => {
+		repo.commit('Initial', {'a.txt': 'a\n'});
+
+		await openRepo(page, repo.path);
+		await waitForRepoLoaded(page);
+		await waitForCommitRow(page, 'Initial');
+
+		await page.keyboard.press('Meta+Comma');
+		await expect(byTestId(page, 'settings-modal')).toBeVisible();
+	});
+});
+
+// Elsewhere Meta is the Windows/Super key, which the system keeps for itself.
+test('the settings shortcut exists only on macOS', async ({page, repo, openRepo}) => {
+	repo.commit('Initial', {'a.txt': 'a\n'});
+
+	await openRepo(page, repo.path);
+	await waitForRepoLoaded(page);
+	await waitForCommitRow(page, 'Initial');
+
+	await page.keyboard.press('Meta+Comma');
+	await page.waitForTimeout(300);
+	await expect(byTestId(page, 'settings-modal')).toHaveCount(0);
+});

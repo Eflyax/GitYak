@@ -23,6 +23,10 @@ async function seedProjectWithMissingPath(page: Page, missingPath: string): Prom
 	}, missingPath);
 
 	await page.goto('/');
+
+	// Opening it on startup asks about the missing folder; these tests repair it by hand.
+	await byTestId(page, 'missing-project-keep-btn').click();
+	await expect(byTestId(page, 'missing-project-dialog')).toHaveCount(0);
 }
 
 async function openEditForm(page: Page): Promise<void> {
@@ -78,20 +82,22 @@ test('a project pointed at a deleted directory can be repaired by editing its pa
 	}
 });
 
-test('repairing the path of the open project reloads it without reopening', async ({page}) => {
+test('repairing the path of the open project reloads it without reopening', async ({page, openRepo}) => {
 	const replacement = createTempRepo();
 
 	try {
 		replacement.commit('Commit in the replacement', {'README.md': '# replacement\n'});
 		replacement.run('branch repaired-branch');
 
+		// The project is open when its folder goes away underneath it.
 		const gone = createTempRepo();
-		const gonePath = gone.path;
 
+		gone.commit('Commit in the doomed repo', {'a.txt': 'a\n'});
+		await openRepo(page, gone.path, 'Stale Project');
+		await waitForRepoLoaded(page);
+		await waitForCommitRow(page, 'Commit in the doomed repo');
 		gone.cleanup();
 
-		// The broken project is the one already open, which is how this is met in practice.
-		await seedProjectWithMissingPath(page, gonePath);
 		await openEditForm(page);
 
 		await byTestId(page, 'path-input').locator('input').fill(replacement.path);

@@ -55,23 +55,24 @@
 		</div>
 
 		<div class="profile">
-			<NButton
-				text
+			<button
+				type="button"
 				test-id="activity-log"
+				class="toolbar__icon-btn"
 				title="Activity Log"
 				@click="toggleActivityLog"
 			>
 				<Icon name="mdi-text-box-outline" />
-			</NButton>
-			<NButton
-				text
+			</button>
+			<button
+				type="button"
 				test-id="settings"
-				title="Settings"
+				class="toolbar__icon-btn"
+				:title="isMacHost ? 'Settings (⌘,)' : 'Settings'"
 				@click="toggleSettings"
 			>
 				<Icon name="mdi-cog-outline" />
-			</NButton>
-			<Icon name="mdi-account" />
+			</button>
 		</div>
 
 		<ReferenceModal
@@ -106,6 +107,7 @@ import {useCommands} from '@/composables/useCommands';
 import ReferenceModal from './ReferenceModal.vue';
 import PushRejectedDialog from './PushRejectedDialog.vue';
 import {EReferenceModalType, EGitErrorCode, EServerType, GitError} from '@/domain';
+import {isMacHost} from '@/infrastructure/platform';
 
 const
 	{currentProject} = useProject(),
@@ -383,8 +385,45 @@ const actions = computed(() => [{
 		display: flex;
 		align-items: center;
 		justify-content: flex-end;
-		gap: 8px;
+		gap: 4px;
 		margin-left: auto;
+	}
+
+	&__icon-btn {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		height: 38px;
+		width: 38px;
+		padding: 0;
+		border: none;
+		border-radius: 8px;
+		background: transparent;
+		cursor: pointer;
+		transition: background 0.15s, transform 0.1s;
+
+		svg {
+			height: 24px;
+			width: 24px;
+			transition: fill 0.15s;
+		}
+
+		&:hover {
+			background: $bg-button-hover;
+
+			svg {
+				fill: $text-white;
+			}
+		}
+
+		&:active {
+			transform: scale(0.94);
+		}
+
+		&:focus-visible {
+			outline: 2px solid $color-accent;
+			outline-offset: 1px;
+		}
 	}
 
 	&__branch-path {
@@ -479,7 +518,9 @@ const actions = computed(() => [{
 			width: 100%;
 			gap: 5px;
 
+			// The label in the icons' colour (the global `svg` fill), not the button's text colour.
 			p {
+				color: $text-primary;
 				font-size: 11px;
 			}
 

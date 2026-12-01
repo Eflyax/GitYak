@@ -14,7 +14,7 @@
 					class="open-repo-manager"
 					@click="toggleProjectManager"
 				>
-					<Icon name="mdi-source-repository" />
+					<GitYakLogo />
 				</n-button>
 			</template>
 			Manage repositories
@@ -131,6 +131,7 @@ import {useProject} from '@/composables/useProject';
 import {useLayout} from '@/composables/useLayout';
 import {useProjectManager} from '@/composables/useProjectManager';
 import type {IProject} from '@/domain';
+import GitYakLogo from './GitYakLogo.vue';
 import Icon from './Icon.vue';
 
 const {projects, groups, currentProject, openProject, selectedGroupFilter} = useProject();
@@ -238,9 +239,10 @@ function initials(alias: string): string {
 	height: 50px;
 	width: 50px;
 
-	svg {
-		height: 22px;
-		width: 22px;
+	.gityak-logo {
+		color: $color-accent;
+		height: 30px;
+		width: 30px;
 	}
 }
 

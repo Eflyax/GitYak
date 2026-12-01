@@ -89,6 +89,8 @@
 
 	<SafeDirectoryDialog @added="reloadRepository" />
 
+	<MissingProjectDialog />
+
 	<HookOutputDialog
 		v-model:show="showHookOutput"
 		:success="hookOutputSuccess"
@@ -124,6 +126,7 @@ import Settings from './Settings/Settings.vue';
 import CommandPalette from './CommandPalette/CommandPalette.vue';
 import RebaseModal from './RebaseModal.vue';
 import SafeDirectoryDialog from './SafeDirectoryDialog.vue';
+import MissingProjectDialog from './MissingProjectDialog.vue';
 import HookOutputDialog from './HookOutputDialog.vue';
 import ThemeEditorBar from './ThemeEditor/ThemeEditorBar.vue';
 import {useCommitAction} from '@/composables/useCommitAction';
@@ -135,6 +138,7 @@ import {useProjectManager} from '@/composables/useProjectManager';
 import {useGit} from '@/composables/useGit';
 import {useConnectionStatus} from '@/composables/useConnectionStatus';
 import {useUpdateNotifier} from '@/composables/useUpdateNotifier';
+import {isMacHost} from '@/infrastructure/platform';
 
 const keyboard = useKeyboard();
 const {registerCommand, unregisterCommand} = useCommands();
@@ -280,6 +284,15 @@ onMounted(() => {
 		action: runCommit,
 	});
 
+	// ⌘, opens the settings, as in every macOS app.
+	registerCommand({
+		id: 'open-settings',
+		label: 'Open settings',
+		shortcut: isMacHost ? '⌘,' : undefined,
+		keybinding: isMacHost ? {key: ',', meta: true} : undefined,
+		action: () => { showSettings.value = true; },
+	});
+
 	registerCommand({
 		id: 'toggle-tooltips',
 		label: 'Toggle repo tooltips',
@@ -320,6 +333,7 @@ onUnmounted(() => {
 	unregisterCommand('commit');
 	unregisterCommand('open-repo');
 	unregisterCommand('toggle-tooltips');
+	unregisterCommand('open-settings');
 });
 
 watch(currentProject, project => {
