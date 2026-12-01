@@ -99,7 +99,7 @@ export function useBranchMenu(deps: IMenuDeps) {
 		});
 	}
 
-	function contextMenuRef(e: MouseEvent, target: IRefContextTarget) {
+	function contextMenuRef(e: MouseEvent, target: IRefContextTarget, onClose?: () => void) {
 		const items = [];
 
 		items.push({
@@ -222,7 +222,7 @@ export function useBranchMenu(deps: IMenuDeps) {
 			}
 		}
 
-		ContextMenu.showContextMenu({x: e.x, y: e.y, items: deps.withHeader(target.name, items), theme: deps.THEME});
+		ContextMenu.showContextMenu({x: e.x, y: e.y, items: deps.withHeader(target.name, items), theme: deps.THEME, onClose});
 	}
 
 	return {contextMenuRef, contextMenuRefDrop, mergeRefs};

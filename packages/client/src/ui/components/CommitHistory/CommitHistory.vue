@@ -230,7 +230,7 @@ const {loadBranches} = useBranches();
 const {currentProject} = useProject();
 const {loading} = useLayout();
 const {stashDrop, isGitRepo, initRepo, writeFile, callGit, commit} = useGit();
-const {register, unregister, setActive} = useListNav();
+const {register, unregister, setActive, enterList} = useListNav();
 const {ensureCommitGraph} = useRepoMaintenance();
 
 const {
@@ -487,7 +487,12 @@ function onContextMenu(commit: ICommit, event: MouseEvent): void {
 
 onMounted(() => {
 	refresh();
-	register('commits', {moveUp: () => moveCommit(-1), moveDown: () => moveCommit(1)});
+	register('commits', {
+		moveUp: () => moveCommit(-1),
+		moveDown: () => moveCommit(1),
+		// Into the files of the selected commit, or the working tree's staging lists.
+		moveRight: () => { enterList(['staging', 'commitFiles']); },
+	});
 	setActive('commits');
 });
 

@@ -1,10 +1,15 @@
 import {h} from 'vue';
 import {NButton, NProgress, useNotification} from 'naive-ui';
+import type {NotificationReactive} from 'naive-ui';
 import {APP_VERSION, useUpdateCheck} from './useUpdateCheck';
 import type {IAvailableUpdate} from '@/domain/services/updates';
 import {useUpdateInstall} from './useUpdateInstall';
+import {useNotify} from './useNotify';
 import {formatProgress} from '@/domain/services/updateProgress';
 import {openExternal} from '@/infrastructure/openExternal';
+
+/** The update notice on screen, so a second check replaces it instead of stacking another. */
+let openNotice: NotificationReactive | null = null;
 
 /** Lines of release notes shown in the notice; the rest is on the changelog page. */
 const NOTES_PREVIEW_LINES = 6;
@@ -24,10 +29,13 @@ function notesPreview(notes: string): string {
 export function useUpdateNotifier() {
 	const
 		notification = useNotification(),
-		{autoCheck, checkForUpdates, skipVersion} = useUpdateCheck(),
+		toast = useNotify(),
+		{autoCheck, checkForUpdates, skipVersion, update: knownUpdate, status, errorMessage} = useUpdateCheck(),
 		{phase, startUpdate, restartToUpdate} = useUpdateInstall();
 
 	function notify(update: IAvailableUpdate): void {
+		openNotice?.destroy();
+
 		const notice = notification.create({
 			title: `GitYak ${update.version} is available`,
 			description: `You are using ${APP_VERSION}.`,
@@ -41,7 +49,14 @@ export function useUpdateNotifier() {
 			]),
 			duration: 0,
 			action: () => h('div', {class: 'gy-update-notice__actions'}, actionNodes(update, () => notice.destroy())),
+			onAfterLeave: () => {
+				if (openNotice === notice) {
+					openNotice = null;
+				}
+			},
 		});
+
+		openNotice = notice;
 	}
 
 	function statusNodes() {
@@ -152,5 +167,32 @@ export function useUpdateNotifier() {
 		}
 	}
 
-	return {checkOnStartup, notify};
+	/**
+	 * The check asked for from the command palette: always answers, and a found update comes
+	 * with the same notice as on startup, so it can be installed from there. While an update
+	 * is already downloading or waiting for a restart, that notice is shown again instead.
+	 */
+	async function checkNow(): Promise<void> {
+		const busy = phase.value.phase !== 'idle' && phase.value.phase !== 'failed';
+
+		if (busy && knownUpdate.value) {
+			notify(knownUpdate.value);
+
+			return;
+		}
+
+		const update = await checkForUpdates({includeSkipped: true});
+
+		if (update) {
+			notify(update);
+		}
+		else if (status.value === 'error') {
+			toast.error(`Could not check for updates: ${errorMessage.value}`);
+		}
+		else if (status.value === 'upToDate') {
+			toast.success(`GitYak ${APP_VERSION} is the latest version`);
+		}
+	}
+
+	return {checkOnStartup, checkNow, notify};
 }

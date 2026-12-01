@@ -44,7 +44,7 @@
 					:loading="action.loading"
 					secondary
 					size="small"
-					@click="action.onClick?.()"
+					@click="onButtonClick($event, action.onClick)"
 				>
 					<div class="content">
 						<p>{{ action.label }}</p>
@@ -60,7 +60,7 @@
 				test-id="activity-log"
 				class="toolbar__icon-btn"
 				title="Activity Log"
-				@click="toggleActivityLog"
+				@click="onButtonClick($event, toggleActivityLog)"
 			>
 				<Icon name="mdi-text-box-outline" />
 			</button>
@@ -69,7 +69,7 @@
 				test-id="settings"
 				class="toolbar__icon-btn"
 				:title="isMacHost ? 'Settings (⌘,)' : 'Settings'"
-				@click="toggleSettings"
+				@click="onButtonClick($event, toggleSettings)"
 			>
 				<Icon name="mdi-cog-outline" />
 			</button>
@@ -287,6 +287,17 @@ async function handlePop(): Promise<void> {
 	catch (err: unknown) {
 		notify.error(err instanceof Error ? err.message : String(err));
 	}
+}
+
+// A button clicked with the mouse gives its focus back. Left focused, a dialog it opens returns
+// focus to it on closing, and the next Enter - one that picks a project in the command palette -
+// would click it again. Keyboard activation (detail 0) keeps the focus where the user put it.
+function onButtonClick(event: MouseEvent, action?: () => unknown): void {
+	if (event.detail > 0) {
+		(event.currentTarget as HTMLElement | null)?.blur();
+	}
+
+	void action?.();
 }
 
 const popDisabled = computed(() => stashes.value.length === 0);

@@ -27,8 +27,8 @@
 			class="tags-wrapper"
 			:class="{'tags-wrapper--expanded': expanded}"
 			:style="{paddingTop: TAG_TOP + 'px'}"
-			@mouseenter="expanded = true"
-			@mouseleave="expanded = false"
+			@mouseenter="hovered = true"
+			@mouseleave="hovered = false"
 		>
 			<div
 				v-for="ref in shownRefs"
@@ -45,7 +45,7 @@
 				@dragover.prevent="onRefDragOver($event)"
 				@dragleave="onRefDragLeave"
 				@drop.stop.prevent="onRefDrop($event, ref)"
-				@contextmenu.prevent="contextMenuRef($event, refContextTarget(ref))"
+				@contextmenu.prevent="openRefMenu($event, ref)"
 			>
 				<!-- Branch: ikony local + remote -->
 				<template v-if="ref.isBranch">
@@ -92,8 +92,15 @@
 				</template>
 
 				<span class="ref-name">
-					<span class="ref-name__head">{{ splitRefName(ref.name).head }}</span>
-					<span class="ref-name__tail">{{ splitRefName(ref.name).tail }}</span>
+					<span class="ref-name__lead">{{ splitRefName(ref.name).lead }}</span>
+					<span
+						v-if="splitRefName(ref.name).middle"
+						class="ref-name__middle"
+					>{{ splitRefName(ref.name).middle }}</span>
+					<span
+						v-if="splitRefName(ref.name).tail"
+						class="ref-name__tail"
+					>{{ splitRefName(ref.name).tail }}</span>
 				</span>
 			</div>
 
@@ -117,6 +124,7 @@ import type {IReference} from '@/domain';
 import {EReferenceType} from '@/domain';
 import Icon from '@/ui/components/Icon.vue';
 import {getGraphColor, getGraphShadeColor} from './graphColors';
+import {splitRefName} from './refName';
 import type {ICommit} from '@/domain';
 import {useBranches} from '@/composables/useBranches';
 import {useContextMenu} from '@/composables/useContextMenu';
@@ -185,24 +193,28 @@ const TAG_HEIGHT = 18;
 // Centres the chips on the horizontal line (and thus on the graph node).
 const TAG_TOP = LINE_Y - TAG_HEIGHT / 2;
 
-// A truncated name keeps its last REF_TAIL_CHARS characters visible; the ellipsis goes into the
-// head, which never shrinks below its first few characters (`.ref-name__head` min-width).
-const REF_TAIL_CHARS = 5;
-const REF_HEAD_MIN_CHARS = 3;
-
-function splitRefName(name: string): {head: string; tail: string} {
-	if (name.length <= REF_HEAD_MIN_CHARS + REF_TAIL_CHARS) {
-		return {head: name, tail: ''};
-	}
-
-	return {head: name.slice(0, -REF_TAIL_CHARS), tail: name.slice(-REF_TAIL_CHARS)};
-}
-
 const props = defineProps<{
 	commit: ICommit;
 }>();
 
-const expanded = ref(false);
+const hovered = ref(false);
+// A context menu opened from the expanded list keeps it open while the pointer is over the menu;
+// it folds once the menu closes, by an action or a click outside.
+const menuOpen = ref(false);
+let menuToken = 0;
+const expanded = computed(() => hovered.value || menuOpen.value);
+
+function openRefMenu(event: MouseEvent, mergedRef: IMergedRef): void {
+	const token = ++menuToken;
+
+	menuOpen.value = true;
+	contextMenuRef(event, refContextTarget(mergedRef), () => {
+		// A second right-click replaces the menu; only the latest one's closing counts.
+		if (token === menuToken) {
+			menuOpen.value = false;
+		}
+	});
+}
 
 const mergedRefs = computed((): IMergedRef[] => {
 	const refs = (props.commit.references ?? []).filter(
@@ -523,22 +535,24 @@ function getTitle(ref: IMergedRef): string {
 	min-width: 0;
 	max-width: 110px;
 
-	&__head {
-		// Roughly REF_HEAD_MIN_CHARS characters plus the ellipsis.
-		min-width: 4ch;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-
+	&__lead,
 	&__tail {
 		flex-shrink: 0;
+	}
+
+	&__middle {
+		// The middle holds at least REF_MIDDLE_MIN_CHARS characters, wider than this, so the
+		// minimum only keeps room for the ellipsis and never pads the name.
+		min-width: 0.8em;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 }
 
 .tags-wrapper--expanded .ref-name {
 	max-width: none;
 
-	&__head {
+	&__middle {
 		overflow: visible;
 	}
 }

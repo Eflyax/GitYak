@@ -307,6 +307,7 @@ import {useContextMenu} from '@/composables/useContextMenu';
 import {useCommitForm} from '@/composables/useCommitForm';
 import {useCommitAction} from '@/composables/useCommitAction';
 import {useListNav} from '@/composables/useListNav';
+import {useLayout} from '@/composables/useLayout';
 import type {IFileStatus} from '@/domain';
 import FileStatus from '../FileStatus.vue';
 import Icon from '../Icon.vue';
@@ -328,6 +329,7 @@ const {contextMenuFile} = useContextMenu();
 const {commitSummary, commitDescription, amendMode, noVerify, isSummaryEmpty, prefill, clearMessage} = useCommitForm();
 const {runCommit, isCommitting} = useCommitAction();
 const {register, unregister, setActive} = useListNav();
+const {closeFileDiff} = useLayout();
 const commitSummaryInput = useTemplateRef<InstanceType<typeof NInput>>('commitSummaryInput');
 const unstagedListRef = useTemplateRef<InstanceType<typeof NVirtualList>>('unstagedListRef');
 const stagedListRef = useTemplateRef<InstanceType<typeof NVirtualList>>('stagedListRef');
@@ -454,7 +456,29 @@ function moveFile(delta: number): void {
 	void nextTick(() => revealFile(target.path));
 }
 
-onMounted(() => register('staging', {moveUp: () => moveFile(-1), moveDown: () => moveFile(1)}));
+// ArrowRight in the commit list lands here, on the file whose diff is open or else the first one.
+function enterFiles(): boolean {
+	if (!navFiles.value.length) return false;
+
+	setActive('staging');
+	moveFile(0);
+
+	return true;
+}
+
+// ArrowLeft goes back to the commit list, closing the diff the file list opened.
+function backToCommits(): void {
+	activePath.value = null;
+	closeFileDiff();
+	setActive('commits');
+}
+
+onMounted(() => register('staging', {
+	moveUp: () => moveFile(-1),
+	moveDown: () => moveFile(1),
+	moveLeft: backToCommits,
+	enter: enterFiles,
+}));
 onUnmounted(() => unregister('staging'));
 
 async function handleStageAll(): Promise<void> {

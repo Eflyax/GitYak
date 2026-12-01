@@ -192,6 +192,8 @@ import {useCommits} from '@/composables/useCommits';
 import {useFileDiff} from '@/composables/useFileDiff';
 import {useWorkingTree} from '@/composables/useWorkingTree';
 import {useListNav} from '@/composables/useListNav';
+import {useGit} from '@/composables/useGit';
+import {useLayout} from '@/composables/useLayout';
 import {useNotify} from '@/composables/useNotify';
 import {useDateFormat} from '@/composables/useDateFormat';
 import ChangedFileItem from './ChangedFileItem.vue';
@@ -212,6 +214,8 @@ const {loadDiff} = useFileDiff();
 const {prefill, amendMode} = useCommitForm();
 const {status} = useWorkingTree();
 const {register, unregister, setActive} = useListNav();
+const {activePath} = useGit();
+const {closeFileDiff} = useLayout();
 const {formatDate} = useDateFormat();
 const notify = useNotify();
 
@@ -380,7 +384,46 @@ function revealFile(index: number): void {
 	}
 }
 
-onMounted(() => register('commitFiles', {moveUp: () => moveFile(-1), moveDown: () => moveFile(1)}));
+// ArrowRight in the commit list lands here, on the file last opened or else the first one.
+function enterFiles(): boolean {
+	if (commitFiles.value === null) {
+		// Pressed right after moving to the commit, its files are still loading: the keys move
+		// over now and the file opens once the list is in - or go back if the commit has none.
+		setActive('commitFiles');
+
+		const stop = watch(commitFiles, files => {
+			if (files === null) return;
+
+			stop();
+
+			if (files.length) moveFile(0);
+			else setActive('commits');
+		});
+
+		return true;
+	}
+
+	if (!commitFiles.value.length) return false;
+
+	setActive('commitFiles');
+	moveFile(0);
+
+	return true;
+}
+
+// ArrowLeft goes back to the commit list, closing the diff the file list opened.
+function backToCommits(): void {
+	activePath.value = null;
+	closeFileDiff();
+	setActive('commits');
+}
+
+onMounted(() => register('commitFiles', {
+	moveUp: () => moveFile(-1),
+	moveDown: () => moveFile(1),
+	moveLeft: backToCommits,
+	enter: enterFiles,
+}));
 onUnmounted(() => unregister('commitFiles'));
 
 watch(

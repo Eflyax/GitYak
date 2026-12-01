@@ -4,9 +4,16 @@ import {useCommands} from './useCommands';
 interface IListNavHandlers {
 	moveUp: () => void;
 	moveDown: () => void;
+	/** ArrowLeft / ArrowRight while this list is active; without one the key is left alone. */
+	moveLeft?: () => void;
+	moveRight?: () => void;
+	/** Takes the arrow keys over from another list; false when it has nothing to select. */
+	enter?: () => boolean;
 }
 
-// Which list ArrowUp/ArrowDown drive - set to the list the user last interacted
+const ARROW_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+
+// Which list the arrow keys drive - set to the list the user last interacted
 // with. A single document-level listener routes the keys to that list's handlers.
 const activeList = ref<string | null>(null);
 const registry = new Map<string, IListNavHandlers>();
@@ -21,7 +28,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-	if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+	if (!ARROW_KEYS.has(event.key)) return;
+	if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
 	if (isTypingTarget(event.target)) return;
 
 	const {paletteOpen} = useCommands();
@@ -36,10 +44,22 @@ function onKeydown(event: KeyboardEvent): void {
 
 	if (!handlers) return;
 
-	event.preventDefault();
+	const handler = {
+		ArrowUp: handlers.moveUp,
+		ArrowDown: handlers.moveDown,
+		ArrowLeft: handlers.moveLeft,
+		ArrowRight: handlers.moveRight,
+	}[event.key];
 
-	if (event.key === 'ArrowUp') handlers.moveUp();
-	else handlers.moveDown();
+	if (!handler) return;
+
+	event.preventDefault();
+	handler();
+}
+
+/** Hands the arrow keys to the first of `ids` that is on screen and has something to select. */
+function enterList(ids: Array<string>): boolean {
+	return ids.some(id => registry.get(id)?.enter?.() ?? false);
 }
 
 export function useListNav() {
@@ -65,5 +85,5 @@ export function useListNav() {
 		activeList.value = id;
 	}
 
-	return {register, unregister, setActive, activeList};
+	return {register, unregister, setActive, enterList, activeList};
 }

@@ -4,6 +4,10 @@ FROM --platform=linux/amd64 ubuntu:20.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
+# The Ubuntu archive drops connections now and then (a v2.4.0 release build failed on one);
+# apt retries each download instead of failing the whole build.
+RUN echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80-retries
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
 		build-essential ca-certificates curl wget file git pkg-config xz-utils patchelf \
 		libssl-dev libgtk-3-dev libwebkit2gtk-4.0-dev libayatana-appindicator3-dev librsvg2-dev \

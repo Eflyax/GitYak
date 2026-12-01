@@ -155,6 +155,10 @@ export default defineComponent({
 			}
 
 			if (event.key === 'Enter') {
+				// Closing the palette hands focus back to whatever had it before; an Enter left to
+				// its default would then press that element (a toolbar button, say).
+				event.preventDefault();
+
 				if (this.activeCommand) {
 					const item = this.subItems[this.activeIndex];
 

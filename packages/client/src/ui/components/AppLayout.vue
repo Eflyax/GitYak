@@ -139,6 +139,8 @@ import {useGit} from '@/composables/useGit';
 import {useConnectionStatus} from '@/composables/useConnectionStatus';
 import {useUpdateNotifier} from '@/composables/useUpdateNotifier';
 import {isMacHost} from '@/infrastructure/platform';
+import {isTauri} from '@/infrastructure/tauri/isTauri';
+import {useUpdateCheck} from '@/composables/useUpdateCheck';
 
 const keyboard = useKeyboard();
 const {registerCommand, unregisterCommand} = useCommands();
@@ -148,6 +150,7 @@ const {isVisible} = useConnectionStatus();
 const {activePath} = useGit();
 const {runCommit, showHookOutput, hookOutput, hookOutputSuccess} = useCommitAction();
 const updateNotifier = useUpdateNotifier();
+const {status: updateCheckStatus} = useUpdateCheck();
 
 function handleClose(): void {
 	activePath.value = null;
@@ -293,6 +296,16 @@ onMounted(() => {
 		action: () => { showSettings.value = true; },
 	});
 
+	// Only the desktop app updates itself; the browser flow runs whatever the user built.
+	if (isTauri) {
+		registerCommand({
+			id: 'check-for-updates',
+			label: 'Check for updates',
+			isEnabled: () => updateCheckStatus.value !== 'checking',
+			action: updateNotifier.checkNow,
+		});
+	}
+
 	registerCommand({
 		id: 'toggle-tooltips',
 		label: 'Toggle repo tooltips',
@@ -334,6 +347,7 @@ onUnmounted(() => {
 	unregisterCommand('open-repo');
 	unregisterCommand('toggle-tooltips');
 	unregisterCommand('open-settings');
+	unregisterCommand('check-for-updates');
 });
 
 watch(currentProject, project => {
