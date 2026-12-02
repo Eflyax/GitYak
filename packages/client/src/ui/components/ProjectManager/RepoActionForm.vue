@@ -215,19 +215,9 @@ import {useActivityLog} from '@/composables/useActivityLog';
 import {useBrowseHistory} from '@/composables/useBrowseHistory';
 import {useProject} from '@/composables/useProject';
 import {useProjectManager} from '@/composables/useProjectManager';
-import {EServerType} from '@/domain';
 import type {IProject} from '@/domain';
-import {LOCAL_SERVER} from '@/domain/models/Project';
 import type {TProjectConnection} from '@/domain/models/Project';
-import {
-	connectionKey,
-	connectionLabel,
-	findProject,
-	hasServer,
-	isLocal,
-	remoteConnections,
-	toStoredConnection,
-} from '@/domain/services/projectManager';
+import {connectionKey, findProject} from '@/domain/services/projectManager';
 import {formatElapsed} from '@/domain/services/elapsed';
 import {isValidBranchName, joinRepoPath, repoNameFromUrl} from '@/domain/services/repoArgs';
 import {
@@ -243,16 +233,15 @@ import Icon from '@/ui/components/Icon.vue';
 import ConnectionFields from './ConnectionFields.vue';
 import FileBrowser from './FileBrowser.vue';
 import {REPO_ACTIONS} from './managerPanel';
-import type {TRepoActionKind} from './managerPanel';
+import type {TRepoFormKind} from './managerPanel';
 import {nextPresetColor} from './projectColors';
+import {NEW_SERVER, useConnectionChoice} from './useConnectionChoice';
 
-const NEW_SERVER = 'new';
 const MAX_ALIAS_LENGTH = 40;
 const DEFAULT_BRANCH = 'main';
-const DEFAULT_BUN_PORT = 3000;
 const CANCELLED = 'Cancelled';
 
-const COPY: Record<TRepoActionKind, {title: string; submit: string}> = {
+const COPY: Record<TRepoFormKind, {title: string; submit: string}> = {
 	open: {title: 'Open existing repository', submit: 'Add & open'},
 	clone: {title: 'Clone repository', submit: 'Clone & open'},
 	create: {title: 'Create new repository', submit: 'Create & open'},
@@ -261,7 +250,7 @@ const COPY: Record<TRepoActionKind, {title: string; submit: string}> = {
 type TProjectData = Omit<IProject, 'id' | 'order' | 'dateCreated' | 'dateLastOpen'>;
 
 const props = defineProps<{
-	mode: TRepoActionKind;
+	mode: TRepoFormKind;
 }>();
 
 const emit = defineEmits<{
@@ -280,55 +269,7 @@ const copy = computed(() => COPY[props.mode]);
 
 // --- Where ---------------------------------------------------------------------------------
 
-const connection = ref<TProjectConnection>({server: LOCAL_SERVER, port: DEFAULT_BUN_PORT, serverType: EServerType.Bun});
-const servers = computed(() => remoteConnections(projects.value));
-const serverChoice = ref(NEW_SERVER);
-// What Location → Remote server gave a new server, restored when "New server…" is chosen again.
-let freshRemote: TProjectConnection | null = null;
-
-function serverId(c: TProjectConnection): string {
-	return `${connectionKey(c)}|${c.sshKeyPath ?? ''}`;
-}
-
-const serverOptions = computed(() => [
-	...servers.value.map(c => ({
-		label: c.sshKeyPath ? `${connectionLabel(c)} (${c.sshKeyPath})` : connectionLabel(c),
-		value: serverId(c),
-	})),
-	{label: 'New server…', value: NEW_SERVER},
-]);
-
-// Switching to a remote server starts on the most recently used one, if any.
-function onConnectionUpdate(c: TProjectConnection): void {
-	const wasLocal = isLocal(connection.value);
-
-	connection.value = c;
-
-	if (isLocal(c)) {
-		serverChoice.value = NEW_SERVER;
-	}
-	else if (wasLocal) {
-		freshRemote = c;
-		chooseServer(servers.value[0] ? serverId(servers.value[0]) : NEW_SERVER);
-	}
-}
-
-function chooseServer(id: string): void {
-	serverChoice.value = id;
-
-	if (id === NEW_SERVER) {
-		if (freshRemote) connection.value = {...freshRemote};
-		return;
-	}
-
-	const known = servers.value.find(c => serverId(c) === id);
-
-	if (known) connection.value = {...known};
-}
-
-const connectionReady = computed(() => hasServer(connection.value));
-// What a project made here would store, and so what lists and the browse history key on.
-const storedConnection = computed(() => toStoredConnection(connection.value));
+const {connection, servers, serverChoice, serverOptions, chooseServer, onConnectionUpdate, connectionReady, storedConnection} = useConnectionChoice();
 
 // --- What ----------------------------------------------------------------------------------
 
@@ -540,7 +481,7 @@ async function createNew(t: ITransportClient, c: TProjectConnection): Promise<IP
 	return addProject(toProjectData(c, path, o.name));
 }
 
-const RUN: Record<TRepoActionKind, (t: ITransportClient, c: TProjectConnection) => Promise<IProject>> = {
+const RUN: Record<TRepoFormKind, (t: ITransportClient, c: TProjectConnection) => Promise<IProject>> = {
 	open: openExisting,
 	clone: cloneNew,
 	create: createNew,

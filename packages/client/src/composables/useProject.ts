@@ -115,13 +115,20 @@ export function useProject() {
 		return projects.value.find(p => p.id === id) ?? null;
 	}
 
-	function addProject(data: Omit<IProject, 'id' | 'order' | 'dateCreated' | 'dateLastOpen'>): IProject {
+	/**
+	 * `opened: false` is for a project added without being opened (Scan adds many at once): it
+	 * stays out of Recent until it is first opened.
+	 */
+	function addProject(
+		data: Omit<IProject, 'id' | 'order' | 'dateCreated' | 'dateLastOpen'>,
+		options: {opened?: boolean} = {},
+	): IProject {
 		const project: IProject = {
 			...data,
 			id: generateId(),
 			order: projects.value.length,
 			dateCreated: Date.now(),
-			dateLastOpen: Date.now(),
+			dateLastOpen: options.opened === false ? 0 : Date.now(),
 		};
 
 		projects.value.push(project);

@@ -57,6 +57,7 @@
 			</div>
 		</div>
 		<ThemeEditorBar />
+		<ProjectsSunburst />
 	</div>
 
 	<NModal
@@ -129,6 +130,8 @@ import SafeDirectoryDialog from './SafeDirectoryDialog.vue';
 import MissingProjectDialog from './MissingProjectDialog.vue';
 import HookOutputDialog from './HookOutputDialog.vue';
 import ThemeEditorBar from './ThemeEditor/ThemeEditorBar.vue';
+import ProjectsSunburst from './ProjectsSunburst/ProjectsSunburst.vue';
+import {useProjectsSunburst} from '@/composables/useProjectsSunburst';
 import {useCommitAction} from '@/composables/useCommitAction';
 import {useProject} from '@/composables/useProject';
 import {useRepoWatch} from '@/composables/useRepoWatch';
@@ -144,6 +147,7 @@ import {useUpdateCheck} from '@/composables/useUpdateCheck';
 
 const keyboard = useKeyboard();
 const {registerCommand, unregisterCommand} = useCommands();
+const {show: showSunburst} = useProjectsSunburst();
 
 const {openFileDiff, closeFileDiff, sidebarCollapsed, showActivityLog, showSettings, showProjectManager, toggleTooltips} = useLayout();
 const {isVisible} = useConnectionStatus();
@@ -307,6 +311,13 @@ onMounted(() => {
 	}
 
 	registerCommand({
+		id: 'projects-sunburst',
+		label: 'Show projects by remote (sunburst)',
+		isEnabled: () => projects.value.length > 0,
+		action: showSunburst,
+	});
+
+	registerCommand({
 		id: 'toggle-tooltips',
 		label: 'Toggle repo tooltips',
 		shortcut: '⌥T',
@@ -346,6 +357,7 @@ onUnmounted(() => {
 	unregisterCommand('commit');
 	unregisterCommand('open-repo');
 	unregisterCommand('toggle-tooltips');
+	unregisterCommand('projects-sunburst');
 	unregisterCommand('open-settings');
 	unregisterCommand('check-for-updates');
 });

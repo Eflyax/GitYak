@@ -56,6 +56,18 @@
 					<div class="project-manager__heading">
 						<span>All projects</span>
 						<n-button
+							test-id="open-sunburst-btn"
+							size="tiny"
+							quaternary
+							:disabled="!projects.length"
+							@click="showSunburst"
+						>
+							<template #icon>
+								<Icon name="mdi-chart-donut" />
+							</template>
+							Sunburst
+						</n-button>
+						<n-button
 							test-id="manage-groups-btn"
 							size="tiny"
 							quaternary
@@ -119,6 +131,13 @@
 				@cancel="panel = {kind: 'empty'}"
 			/>
 
+			<RepoScanForm
+				v-else-if="panel.kind === 'scan'"
+				key="action:scan"
+				@done="select"
+				@cancel="panel = {kind: 'empty'}"
+			/>
+
 			<div
 				v-else
 				test-id="project-manager-empty"
@@ -143,6 +162,7 @@ import {useProject} from '@/composables/useProject';
 import {useProjectManager} from '@/composables/useProjectManager';
 import {useCommands} from '@/composables/useCommands';
 import {useProjectSettings} from '@/composables/useProjectSettings';
+import {useProjectsSunburst} from '@/composables/useProjectsSunburst';
 import {connectionLabel, recentProjects} from '@/domain/services/projectManager';
 import type {IProject} from '@/domain';
 import Icon from '@/ui/components/Icon.vue';
@@ -152,12 +172,14 @@ import ProjectList from './ProjectList.vue';
 import ProjectRow from './ProjectRow.vue';
 import RepoActionCards from './RepoActionCards.vue';
 import RepoActionForm from './RepoActionForm.vue';
-import type {TManagerPanel, TRepoActionKind} from './managerPanel';
+import RepoScanForm from './RepoScanForm.vue';
+import type {TManagerPanel, TRepoFormKind} from './managerPanel';
 
 const {projects, groups, currentProject} = useProject();
 const {opening, openFromManager, leaveManager, confirmLeave} = useProjectManager();
 const {paletteOpen} = useCommands();
 const {recentCount} = useProjectSettings();
+const {show: showSunburst} = useProjectsSunburst();
 
 const panel = ref<TManagerPanel>({kind: 'empty'});
 const filterText = ref('');
@@ -183,7 +205,7 @@ const selectedProject = computed(() => {
 	return id ? projects.value.find(p => p.id === id) ?? null : null;
 });
 
-const actionKind = computed<TRepoActionKind | null>(() => {
+const actionKind = computed<TRepoFormKind | null>(() => {
 	const kind = panel.value.kind;
 
 	return kind === 'open' || kind === 'clone' || kind === 'create' ? kind : null;
@@ -301,9 +323,13 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKeydown));
 	&__heading {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
+		gap: 4px;
 		min-height: 24px;
 		padding: 0 4px 4px;
+
+		> span {
+			flex: 1;
+		}
 		font-size: 11px;
 		font-weight: 600;
 		letter-spacing: 0.05em;

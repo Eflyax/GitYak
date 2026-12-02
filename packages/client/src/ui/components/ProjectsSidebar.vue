@@ -131,6 +131,7 @@ import {useProject} from '@/composables/useProject';
 import {useLayout} from '@/composables/useLayout';
 import {useProjectManager} from '@/composables/useProjectManager';
 import type {IProject} from '@/domain';
+import {byLastOpenDesc} from '@/domain/services/projectManager';
 import GitYakLogo from './GitYakLogo.vue';
 import Icon from './Icon.vue';
 
@@ -163,15 +164,19 @@ function tooltipContentStyle(project: {color?: string}): CSSProperties {
 	};
 }
 
+// The project opened last is at the top; opening one moves it there.
 const filteredProjects = computed(() => {
 	const filter = selectedGroupFilter.value;
+
 	if (filter === null) {
-		return projects.value;
+		return byLastOpenDesc(projects.value);
 	}
+
 	if (filter === '__ungrouped__') {
-		return projects.value.filter(p => !p.groupId);
+		return byLastOpenDesc(projects.value.filter(p => !p.groupId));
 	}
-	return projects.value.filter(p => p.groupId === filter);
+
+	return byLastOpenDesc(projects.value.filter(p => p.groupId === filter));
 });
 
 const {managerVisible, openFromRail, leaveManager, confirmLeave} = useProjectManager();

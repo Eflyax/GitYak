@@ -66,7 +66,8 @@ export function connectionLabel(c: TProjectConnection): string {
 	return `Bun · ${c.server}:${c.port}`;
 }
 
-function byLastOpenDesc(projects: ReadonlyArray<IProject>): Array<IProject> {
+/** The most recently opened first; the sort is stable, so never-opened projects keep their order. */
+export function byLastOpenDesc(projects: ReadonlyArray<IProject>): Array<IProject> {
 	return [...projects].sort((a, b) => b.dateLastOpen - a.dateLastOpen);
 }
 
