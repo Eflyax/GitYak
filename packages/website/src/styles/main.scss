@@ -590,6 +590,105 @@ pre {
 	}
 }
 
+// ── Statistics (/stats/, password-protected) ─────────────────────────────────
+
+.stats {
+	padding-top: 48px;
+
+	&__section {
+		margin-top: 40px;
+	}
+
+	&__title {
+		margin: 0 0 4px;
+		font-size: 24px;
+	}
+
+	&__tiles {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+		gap: 12px;
+		margin: 20px 0 28px;
+	}
+
+	&__tile {
+		padding: 16px 18px;
+		border: 1px solid $border;
+		border-radius: $radius;
+		background: $bg-card;
+	}
+
+	&__value {
+		font-size: 32px;
+		font-weight: 700;
+		line-height: 1.1;
+		font-variant-numeric: tabular-nums;
+	}
+
+	&__label {
+		color: $text-muted;
+		font-size: 14px;
+	}
+
+	&__grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+		gap: 28px 40px;
+	}
+
+	&__heading {
+		margin: 0 0 8px;
+		color: $text-secondary;
+		font-size: 15px;
+	}
+
+	&__table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 14px;
+
+		th {
+			color: $text-muted;
+			font-weight: 500;
+			text-align: left;
+		}
+
+		th,
+		td {
+			padding: 5px 8px 5px 0;
+			border-bottom: 1px solid $border;
+		}
+	}
+
+	&__num {
+		width: 1%;
+		padding-right: 16px !important;
+		text-align: right !important;
+		white-space: nowrap;
+		font-variant-numeric: tabular-nums;
+	}
+
+	&__bar-cell {
+		width: 40%;
+	}
+
+	&__bar {
+		height: 8px;
+		min-width: 2px;
+		border-radius: 0 4px 4px 0;
+		background: $accent;
+	}
+
+	&__updated {
+		margin-top: 40px;
+		font-size: 14px;
+	}
+
+	&__error {
+		color: $warning;
+	}
+}
+
 // ── Footer ───────────────────────────────────────────────────────────────────
 
 .footer {

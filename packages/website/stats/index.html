@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<!-- Behind HTTP basic auth on the server (deploy/nginx-gityak.com.conf, location /stats/). -->
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="robots" content="noindex, nofollow">
+	<title>Statistics - GitYak</title>
+	<meta name="theme-color" content="#0d0c12">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+	<header class="nav">
+		<div class="container nav__inner">
+			<a class="nav__brand" href="/">
+				<img src="/favicon.svg" alt="" width="32" height="32">
+				<span>GitYak</span>
+			</a>
+			<nav class="nav__links">
+				<a href="/privacy.html">Privacy</a>
+			</nav>
+		</div>
+	</header>
+
+	<main class="section stats">
+		<div class="container">
+			<h1 class="section__title">Statistics</h1>
+			<div data-stats>
+				<p class="muted">Loading the logs…</p>
+			</div>
+		</div>
+	</main>
+
+	<script type="module" src="/src/stats.ts"></script>
+</body>
+</html>

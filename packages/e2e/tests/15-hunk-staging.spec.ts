@@ -74,3 +74,45 @@ test('a file with no stageable hunks shows no hunk buttons', async ({page, repo,
 	await expect(byTestId(page, 'stage-file-btn-diff')).toBeVisible({timeout: 10_000});
 	await expect(byTestId(page, 'hunk-stage-btn-0')).toHaveCount(0);
 });
+
+test('hunk buttons get a row of their own instead of covering code', async ({page, repo, openRepo}) => {
+	repo.commit('Initial', {'file.txt': BASE});
+	repo.writeFile('file.txt', EDITED);
+
+	await openRepo(page, repo.path);
+	await waitForRepoLoaded(page);
+	await waitForCommitRow(page, 'Initial');
+	await selectWorkingTree(page);
+
+	await byTestId(page, 'unstaged-file').first().click();
+	await expect(byTestId(page, 'hunk-stage-btn-1')).toBeVisible({timeout: 10_000});
+
+	// Polled: Monaco lays the zones and widgets out over a few frames after the diff arrives.
+	const overlaps = (): Promise<Array<{widget: number, line: number}>> => page.evaluate(() => {
+		const
+			lines = [...document.querySelectorAll('.editor.modified .view-line')].map(el => el.getBoundingClientRect()),
+			widgets = [...document.querySelectorAll('.file-diff__hunk-actions')].map(el => el.getBoundingClientRect());
+
+		return widgets.flatMap(widget => lines
+			.filter(line => line.height > 0 && widget.top < line.bottom - 1 && widget.bottom > line.top + 1)
+			.map(line => ({widget: widget.top, line: line.top})));
+	});
+
+	await expect.poll(overlaps, {timeout: 5_000}).toEqual([]);
+
+	// The original side is padded for the button rows, so unchanged lines stay side by side.
+	await expect.poll(() => page.evaluate(() => {
+		const top = (side: string, text: string): number | undefined => [...document.querySelectorAll(`.editor.${side} .view-line`)]
+			.find(el => el.textContent?.replace(/\u00a0/g, ' ') === text)
+			?.getBoundingClientRect().top;
+
+		const original = top('original', 'line 30');
+
+		return original !== undefined && original === top('modified', 'line 30');
+	}), {timeout: 5_000}).toBe(true);
+
+	// One column: the removed lines are Monaco's own zones, and the buttons still sit above them.
+	await byTestId(page, 'file-diff-tab-gitDiff').click();
+	await expect(byTestId(page, 'hunk-stage-btn-1')).toBeVisible();
+	await expect.poll(overlaps, {timeout: 5_000}).toEqual([]);
+});

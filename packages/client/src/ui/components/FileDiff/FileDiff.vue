@@ -483,10 +483,13 @@ let monaco: typeof Monaco | null = null;
 // ── Per-hunk actions ─────────────────────────────────────────────────────────
 // One Monaco content widget per git hunk, anchored to the hunk's first line in the modified
 // editor. Monaco keeps them positioned while the user scrolls; we only rebuild them when the
-// underlying patch changes.
+// underlying patch changes. Each widget sits in an empty one-line view zone of its own, so the
+// buttons get a row to themselves instead of covering the line above the hunk. The diff
+// editor pads the original side for these zones, so both sides stay aligned.
 
 const
 	hunkWidgets: Array<editor.IContentWidget> = [],
+	hunkZoneIds: Array<string> = [],
 	showDiscardHunkConfirm = ref(false),
 	pendingDiscardHunk = ref<IHunk | null>(null),
 	ACTION_LABELS: Record<'stage' | 'unstage' | 'discard', string> = {
@@ -502,7 +505,18 @@ function clearHunkWidgets(): void {
 		modifiedEditor?.removeContentWidget(widget);
 	}
 
+	modifiedEditor?.changeViewZones(accessor => {
+		hunkZoneIds.forEach(id => accessor.removeZone(id));
+	});
+
 	hunkWidgets.length = 0;
+	hunkZoneIds.length = 0;
+}
+
+/** A pure deletion has no line of its own in the modified file; newStart then points just
+ * before the removed block, and 0 when it was removed from the top. */
+function hunkAnchorLine(hunk: IHunk): number {
+	return Math.max(1, hunk.newStart);
 }
 
 /**
@@ -558,9 +572,14 @@ function confirmDiscardHunk(): void {
 }
 
 function buildHunkWidget(hunk: IHunk, index: number): editor.IContentWidget {
-	const node = document.createElement('div');
+	// Monaco sets the widget node's display inline, so the row layout lives on an inner element.
+	const
+		node = document.createElement('div'),
+		row = document.createElement('div');
 
-	node.className = 'file-diff__hunk-actions';
+	node.className = 'file-diff__hunk-widget';
+	row.className = 'file-diff__hunk-actions';
+	node.appendChild(row);
 
 	for (const mode of hunkActions.value) {
 		const button = document.createElement('button');
@@ -569,22 +588,19 @@ function buildHunkWidget(hunk: IHunk, index: number): editor.IContentWidget {
 		button.textContent = ACTION_LABELS[mode];
 		button.setAttribute('test-id', `hunk-${mode}-btn-${index}`);
 		button.addEventListener('click', () => requestHunkAction(hunk, mode));
-		node.appendChild(button);
+		row.appendChild(button);
 	}
 
-	// A pure deletion has no line of its own in the modified file; newStart then points just
-	// before the removed block, and 0 when it was removed from the top.
-	const lineNumber = Math.max(1, hunk.newStart);
+	const lineNumber = hunkAnchorLine(hunk);
 
 	return {
 		getId: () => `gityak.hunk.${index}`,
 		getDomNode: () => node,
+		// ABOVE only: it lands in the hunk's view zone. Monaco would flip a widget with BELOW
+		// as a fallback onto the code line once the zone scrolls out of view.
 		getPosition: () => ({
 			position: {lineNumber, column: 1},
-			preference: [
-				monaco!.editor.ContentWidgetPositionPreference.ABOVE,
-				monaco!.editor.ContentWidgetPositionPreference.BELOW,
-			],
+			preference: [monaco!.editor.ContentWidgetPositionPreference.ABOVE],
 		}),
 	};
 }
@@ -598,7 +614,22 @@ function renderHunkWidgets(): void {
 		return;
 	}
 
-	patch.value.hunks.forEach((hunk, index) => {
+	const hunks = patch.value.hunks;
+
+	modifiedEditor.changeViewZones(accessor => {
+		for (const hunk of hunks) {
+			hunkZoneIds.push(accessor.addZone({
+				afterLineNumber: hunkAnchorLine(hunk) - 1,
+				heightInLines: 1,
+				// After Monaco's own zones on the same line (deleted lines in the inline view,
+				// ordinal 10000), so it is the row right above the line the widget anchors to.
+				ordinal: 20000,
+				domNode: document.createElement('div'),
+			}));
+		}
+	});
+
+	hunks.forEach((hunk, index) => {
 		const widget = buildHunkWidget(hunk, index);
 
 		hunkWidgets.push(widget);
@@ -1074,14 +1105,28 @@ watch(blameEditorOptions, options => blameEditor?.updateOptions(options));
 
 	// Hunk widgets are created imperatively for Monaco, so they never carry the scope
 	// attribute - reach them through the editor subtree instead.
-	&__editor :deep(.file-diff__hunk-actions) {
-		display: flex;
-		gap: 4px;
+	&__editor :deep(.file-diff__hunk-widget) {
 		z-index: 10;
 	}
 
+	// The shadow Monaco draws along the top once scrolled would swallow clicks on a hunk's
+	// buttons sitting in the first row; it is decoration only.
+	&__editor :deep(.scroll-decoration) {
+		pointer-events: none;
+	}
+
+	// Sized to its content, or the absolutely placed widget shrinks and the labels wrap.
+	&__editor :deep(.file-diff__hunk-actions) {
+		display: flex;
+		gap: 4px;
+		width: max-content;
+		height: 20px;
+		align-items: center;
+	}
+
 	&__editor :deep(.file-diff__hunk-btn) {
-		padding: 1px 8px;
+		white-space: nowrap;
+		padding: 0 8px;
 		border: 1px solid $border;
 		border-radius: 3px;
 		background-color: $bg-panel;
