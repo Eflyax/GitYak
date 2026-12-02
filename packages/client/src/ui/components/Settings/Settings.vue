@@ -491,6 +491,25 @@
 							Cannot check for updates: {{ updateError }}
 						</p>
 					</div>
+
+					<div class="settings__toggle">
+						<n-switch
+							test-id="settings-usage-stats-switch"
+							:value="usageStatsEnabled"
+							@update:value="onUsageStatsInput"
+						/>
+						<span class="settings__label">Send anonymous usage statistics</span>
+					</div>
+					<p class="settings__hint">
+						Once a day: the app version, your platform and a random install ID - so we know how
+						many people use GitYak and on what. Never repositories, paths or names; the server
+						does not keep your address.
+						<a
+							class="settings__link"
+							href="#"
+							@click.prevent="openPrivacyPage"
+						>What is sent</a>
+					</p>
 				</template>
 			</section>
 		</n-layout-content>

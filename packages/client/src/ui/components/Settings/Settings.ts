@@ -23,6 +23,8 @@ import {APP_VERSION, useUpdateCheck} from '@/composables/useUpdateCheck';
 import type {TUpdateCheckStatus} from '@/composables/useUpdateCheck';
 import {useUpdateInstall} from '@/composables/useUpdateInstall';
 import {useGravatar} from '@/composables/useGravatar';
+import {useUsageStats} from '@/composables/useUsageStats';
+import {PRIVACY_URL} from '@/domain/services/usagePing';
 import {formatProgress} from '@/domain/services/updateProgress';
 import type {TUpdatePhase} from '@/domain/services/updateProgress';
 import {DOWNLOAD_PAGE_URL, WEBSITE_URL} from '@/domain/services/updates';
@@ -41,6 +43,7 @@ const
 	updateCheck = useUpdateCheck(),
 	updateInstall = useUpdateInstall(),
 	gravatar = useGravatar(),
+	usageStats = useUsageStats(),
 	isTauri = isTauriRuntime;
 
 const DATE_FORMAT_SAMPLE = '2026-11-03 14:05';
@@ -186,6 +189,10 @@ export default defineComponent({
 
 		gravatarEnabled(): boolean {
 			return gravatar.enabled.value;
+		},
+
+		usageStatsEnabled(): boolean {
+			return usageStats.enabled.value;
 		},
 
 		autoCheckUpdates(): boolean {
@@ -381,6 +388,14 @@ export default defineComponent({
 
 		onGravatarInput(value: boolean): void {
 			gravatar.enabled.value = value;
+		},
+
+		onUsageStatsInput(value: boolean): void {
+			usageStats.enabled.value = value;
+		},
+
+		openPrivacyPage(): void {
+			openExternal(PRIVACY_URL);
 		},
 
 		onAutoCheckUpdatesInput(value: boolean): void {

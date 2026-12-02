@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<!-- nginx answers any missing page with this one (deploy/nginx-gityak.com.conf, error_page 404),
+	     at the URL that was asked for, so every link here starts at the site root. -->
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="robots" content="noindex">
+	<title>Page not found - GitYak</title>
+	<meta name="theme-color" content="#0d0c12">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+	<header class="nav">
+		<div class="container nav__inner">
+			<a class="nav__brand" href="/">
+				<img src="/favicon.svg" alt="" width="32" height="32">
+				<span>GitYak</span>
+			</a>
+			<nav class="nav__links">
+				<a href="/#features">Features</a>
+				<a href="/changelog.html">Changelog</a>
+				<a href="https://github.com/Eflyax/GitYak" rel="noopener">GitHub</a>
+				<a class="button button--small" href="/#download">Download</a>
+			</nav>
+		</div>
+	</header>
+
+	<main class="hero not-found">
+		<div class="container hero__inner">
+			<p class="not-found__code">404</p>
+			<h1 class="hero__title">This page is not here</h1>
+			<p class="hero__lead">
+				The link may be old, or the address mistyped. Installers of older releases are listed
+				in the changelog.
+			</p>
+			<div class="hero__actions">
+				<a class="button button--primary" href="/">Go to the home page</a>
+				<a class="button" href="/changelog.html">Changelog</a>
+				<a class="button" href="/#download">Download GitYak</a>
+			</div>
+		</div>
+	</main>
+
+	<footer class="footer">
+		<div class="container footer__inner">
+			<span>© GitYak · MIT licence</span>
+			<nav>
+				<a href="/">Home</a>
+				<a href="/changelog.html">Changelog</a>
+				<a href="/privacy.html">Privacy</a>
+				<a href="https://github.com/Eflyax/GitYak" rel="noopener">Source code</a>
+				<button class="footer__link" type="button" data-consent-open>Cookie settings</button>
+			</nav>
+		</div>
+	</footer>
+
+	<script type="module" src="/src/notFound.ts"></script>
+</body>
+</html>

@@ -1,5 +1,8 @@
-# /etc/logrotate.d/gityak - the gityak.com download log (deploy/nginx-gityak.com.conf). It is the
-# only record of download counts, so the monthly files are kept for good (a few kB each).
+# /etc/logrotate.d/gityak - the gityak.com download and usage ping logs (deploy/nginx-gityak.com.conf). They are the
+# only record of downloads and usage, so the monthly files are kept for good (a few kB each).
+# The folder itself must be 0755 (as /var/log/nginx): after a rotation the nginx workers (www-data)
+# reopen the logs themselves, and with 0750 root:adm they could not, and kept writing to the
+# renamed file until the next reload (seen after the 2026-12-01 rotation).
 /var/log/gityak/*.log {
 	monthly
 	rotate 100000

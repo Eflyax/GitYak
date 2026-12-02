@@ -10,4 +10,6 @@ declare const __APP_FLAVOR__: 'tauri' | 'tauri-v1';
 interface ImportMetaEnv {
 	/** Overrides the release manifest the update check reads, for testing. */
 	readonly VITE_UPDATE_MANIFEST_URL?: string;
+	/** Overrides where the desktop app sends its anonymous daily ping, for testing. */
+	readonly VITE_USAGE_PING_URL?: string;
 }

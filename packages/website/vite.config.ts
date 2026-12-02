@@ -42,6 +42,8 @@ export default defineConfig({
 			input: {
 				index: join(currentDir, 'index.html'),
 				changelog: join(currentDir, 'changelog.html'),
+				privacy: join(currentDir, 'privacy.html'),
+				notFound: join(currentDir, '404.html'),
 			},
 		},
 	},

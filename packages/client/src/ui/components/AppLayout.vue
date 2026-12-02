@@ -141,6 +141,7 @@ import {useProjectManager} from '@/composables/useProjectManager';
 import {useGit} from '@/composables/useGit';
 import {useConnectionStatus} from '@/composables/useConnectionStatus';
 import {useUpdateNotifier} from '@/composables/useUpdateNotifier';
+import {useUsageStatsStartup} from '@/composables/useUsageStats';
 import {isMacHost} from '@/infrastructure/platform';
 import {isTauri} from '@/infrastructure/tauri/isTauri';
 import {useUpdateCheck} from '@/composables/useUpdateCheck';
@@ -154,6 +155,7 @@ const {isVisible} = useConnectionStatus();
 const {activePath} = useGit();
 const {runCommit, showHookOutput, hookOutput, hookOutputSuccess} = useCommitAction();
 const updateNotifier = useUpdateNotifier();
+const usageStats = useUsageStatsStartup();
 const {status: updateCheckStatus} = useUpdateCheck();
 
 function handleClose(): void {
@@ -274,6 +276,7 @@ onMounted(() => {
 	openLastOpenProject();
 	setupDeepLinks();
 	updateNotifier.checkOnStartup();
+	usageStats.start();
 	keyboard.mount();
 	windowFocus.onFocus(() => {
 		if (!currentProject.value || isVisible.value) {

@@ -55,7 +55,8 @@ watch([autoCheck, skippedVersion], ([auto, skipped]) => {
 
 let platform: Promise<TReleasePlatform | null> | undefined;
 
-function hostReleasePlatform(): Promise<TReleasePlatform | null> {
+/** This machine's release platform (`macos-arm64`…), asked of the shell once; null in the browser. */
+export function hostReleasePlatform(): Promise<TReleasePlatform | null> {
 	platform ??= invoke<IHostPlatform>('get_platform')
 		.then(host => releasePlatform(host, __APP_FLAVOR__))
 		.catch(() => null);

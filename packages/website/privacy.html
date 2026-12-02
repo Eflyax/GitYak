@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<!-- Google Tag Manager is loaded by src/consent.ts once the visitor allows analytics. -->
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Privacy - GitYak</title>
+	<meta name="description" content="What the GitYak app and website send, and how to turn it off.">
+	<meta name="theme-color" content="#0d0c12">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+	<header class="nav">
+		<div class="container nav__inner">
+			<a class="nav__brand" href="/">
+				<img src="/favicon.svg" alt="" width="32" height="32">
+				<span>GitYak</span>
+			</a>
+			<nav class="nav__links">
+				<a href="/#features">Features</a>
+				<a href="/changelog.html">Changelog</a>
+				<a href="https://github.com/Eflyax/GitYak" rel="noopener">GitHub</a>
+				<a class="button button--small" href="/#download">Download</a>
+			</nav>
+		</div>
+	</header>
+
+	<main class="section">
+		<div class="container container--narrow">
+			<h1 class="section__title">Privacy</h1>
+			<div class="release__notes">
+				<p>
+					GitYak works with your repositories on your computer and on your servers. None of
+					it - code, file names, paths, repository names, remotes, branches, commits or
+					e-mail addresses - is ever sent to us.
+				</p>
+
+				<h3>Anonymous usage statistics</h3>
+				<p>
+					So we know how many people use GitYak and on which systems, the desktop app sends
+					one request a day to <code>https://gityak.com/ping</code> with exactly three values:
+				</p>
+				<ul>
+					<li><strong>Install ID</strong> - a random number the app makes the first time; it says nothing about you or your computer.</li>
+					<li><strong>App version</strong>, e.g. <code>2.8.0</code>.</li>
+					<li><strong>Platform</strong>: <code>macos-arm64</code>, <code>macos-x64</code>, <code>windows-x64</code>, <code>linux-x64</code> or <code>linux-x64-focal</code>.</li>
+				</ul>
+				<p>
+					The server logs these three values and the time, and nothing else: not your IP
+					address, not your browser or system details. The log is used only to count active
+					installs, versions and platforms, and is not shared with anyone.
+				</p>
+				<p>
+					On its first start the app tells you about this and sends nothing until you answer.
+					You can turn it off at any time in <strong>Settings → About &amp; Updates →
+					Send anonymous usage statistics</strong>; the install ID is then deleted, and if
+					you turn it on again the app makes a new one.
+				</p>
+
+				<h3>Update checks</h3>
+				<p>
+					When <em>Check for updates on startup</em> is on (Settings → About &amp; Updates),
+					the app downloads the list of releases from gityak.com. Like any web request, it
+					reaches the server with your IP address; it carries nothing else about you.
+				</p>
+
+				<h3>Gravatar</h3>
+				<p>
+					Off by default. When you turn it on (Settings → Appearance), the app asks
+					gravatar.com for commit authors' pictures by a hash of their e-mail address.
+				</p>
+
+				<h3>This website</h3>
+				<p>
+					The website uses Google Analytics only after you allow it in the cookie banner
+					(<button class="footer__link" type="button" data-consent-open>cookie settings</button>).
+					Installer downloads are counted in the server's log with the last part of the IP
+					address removed.
+				</p>
+			</div>
+		</div>
+	</main>
+
+	<footer class="footer">
+		<div class="container footer__inner">
+			<span>© GitYak · MIT licence</span>
+			<nav>
+				<a href="/">Home</a>
+				<a href="/changelog.html">Changelog</a>
+				<a href="https://github.com/Eflyax/GitYak" rel="noopener">Source code</a>
+				<button class="footer__link" type="button" data-consent-open>Cookie settings</button>
+			</nav>
+		</div>
+	</footer>
+
+	<script type="module" src="/src/privacy.ts"></script>
+</body>
+</html>
