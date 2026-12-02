@@ -1,6 +1,6 @@
 {
 	"name": "@eflyax/git-yak",
-	"version": "2.7.0",
+	"version": "2.8.0",
 	"description": "Web-based GUI for Git.",
 	"license": "MIT",
 	"type": "module",
