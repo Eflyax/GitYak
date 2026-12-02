@@ -71,16 +71,17 @@ test('blame annotates each line with the commit and author that last touched it'
 	await expect(gutter).toHaveCount(0);
 });
 
-test('a file with no commits yet shows an empty history', async ({page, repo, openRepo}) => {
+test('a file with no commits yet offers no history or blame', async ({page, repo, openRepo}) => {
 	repo.commit('Initial', {'README.md': '# repo\n'});
 	repo.writeFile('brand-new.txt', 'hello\n');
 
 	await openRepo(page, repo.path);
 	await waitForRepoLoaded(page);
 	await waitForCommitRow(page, 'Initial');
-	await openDiffForFirstUnstagedFile(page);
+	await selectWorkingTree(page);
+	await byTestId(page, 'unstaged-file').first().click();
+	await byTestId(page, 'stage-file-btn-diff').waitFor();
 
-	await byTestId(page, 'toggle-history-btn').click();
-
-	await expect(byTestId(page, 'file-history-empty')).toBeVisible({timeout: 10_000});
+	await expect(byTestId(page, 'toggle-history-btn')).toHaveCount(0);
+	await expect(byTestId(page, 'toggle-blame-btn')).toHaveCount(0);
 });

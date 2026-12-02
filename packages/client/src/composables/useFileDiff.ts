@@ -27,6 +27,8 @@ const
 	originalImage = ref<IImageSide | null>(null),
 	modifiedImage = ref<IImageSide | null>(null),
 	activeFile = ref<IFileStatus | null>(null),
+	// The revision pair the open diff was loaded with; a commit diff carries the commit's hash.
+	activeRevisions = ref<[string, string]>(WORKING_TREE_REVISIONS),
 	patch = ref<IFilePatch | null>(null),
 	// Bumped by every loadDiff, so views can start fresh for each file or revision shown.
 	loadCount = ref(0);
@@ -123,6 +125,7 @@ export function useFileDiff() {
 	async function loadDiff(file: IFileStatus, revisions: [string, string] = WORKING_TREE_REVISIONS): Promise<void> {
 		activePath.value = file.path;
 		activeFile.value = file;
+		activeRevisions.value = revisions;
 
 		const
 			[rev0, rev1] = revisions,
@@ -196,6 +199,7 @@ export function useFileDiff() {
 		patch: readonly(patch),
 		loadCount: readonly(loadCount),
 		activeFile: readonly(activeFile),
+		activeRevisions: readonly(activeRevisions),
 		hunkActions,
 		loadDiff,
 		applyHunk,

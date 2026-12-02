@@ -98,3 +98,20 @@ test('Enter that picks a palette command does not press the button that had the 
 	await page.waitForTimeout(500);
 	await expect(byTestId(page, 'reference-name-input')).toHaveCount(0);
 });
+
+test('the toolbar shows the running version next to the log and settings buttons', async ({page, repo, openRepo}) => {
+	repo.commit('Initial', {'README.md': '# repo\n'});
+
+	await openRepo(page, repo.path);
+	await waitForRepoLoaded(page);
+
+	const version = byTestId(page, 'app-version');
+
+	await expect(version).toHaveText(/^v\d+\.\d+\.\d+/);
+
+	// To the left of the Activity Log button. The update button needs the desktop app.
+	const [versionBox, logBox] = await Promise.all([version.boundingBox(), byTestId(page, 'activity-log').boundingBox()]);
+
+	expect(versionBox!.x + versionBox!.width).toBeLessThanOrEqual(logBox!.x);
+	await expect(byTestId(page, 'toolbar-update-btn')).toHaveCount(0);
+});

@@ -19,24 +19,50 @@
 				</span>
 			</div>
 
-			<div class="file-diff__tabs">
+			<!-- A file with changes both staged and not: which of the two diffs is shown. -->
+			<div
+				v-if="otherAreaFile"
+				test-id="file-diff-areas"
+				class="file-diff__tabs"
+			>
 				<button
-					v-for="tab in tabs"
-					:key="tab.key"
-					:test-id="`file-diff-tab-${tab.key}`"
+					v-for="area in AREA_TABS"
+					:key="area.key"
+					:test-id="`file-diff-area-${area.key}`"
 					class="file-diff__tab"
-					:class="{'file-diff__tab--active': activeTab === tab.key}"
-					@click="activeTab = tab.key"
+					:class="{'file-diff__tab--active': activeFile?.area === area.key}"
+					@click="showArea(area.key)"
 				>
-					{{ tab.label }}
+					{{ area.label }}
+				</button>
+			</div>
+
+			<!-- Side by side, or one column of removed and added lines the way git prints them. -->
+			<div
+				v-if="hasTextDiff && !blameOn"
+				class="file-diff__tabs"
+			>
+				<button
+					v-for="view in VIEW_TABS"
+					:key="view.key"
+					:test-id="`file-diff-tab-${view.key}`"
+					class="file-diff__tab"
+					:class="{'file-diff__tab--active': diffView === view.key}"
+					:title="view.title"
+					@click="diffView = view.key"
+				>
+					{{ view.label }}
 				</button>
 			</div>
 
 			<div class="file-diff__actions">
 				<button
+					v-if="hasTextDiff"
 					test-id="toggle-line-numbers-btn"
 					class="file-diff__action-btn"
+					:class="{'file-diff__action-btn--on': lineNumbersOn}"
 					title="Line numbers"
+					@click="lineNumbersOn = !lineNumbersOn"
 				>
 					<svg
 						width="13"
@@ -65,6 +91,7 @@
 					</svg>
 				</button>
 				<button
+					v-if="canBlame"
 					test-id="toggle-blame-btn"
 					class="file-diff__action-btn"
 					:class="{'file-diff__action-btn--on': blameOn}"
@@ -81,6 +108,7 @@
 					</svg>
 				</button>
 				<button
+					v-if="hasHistory"
 					test-id="toggle-history-btn"
 					class="file-diff__action-btn"
 					:class="{'file-diff__action-btn--on': historyOn}"
@@ -98,14 +126,26 @@
 				</button>
 
 				<NButton
+					v-if="activeFile?.area === EFileArea.Unstaged && !isConflictFile"
 					test-id="stage-file-btn-diff"
 					size="tiny"
 					type="success"
 					secondary
-					:disabled="!activePath"
-					@click.stop="handleStageFile"
+					:loading="moving"
+					@click.stop="moveFileTo(EFileArea.Staged)"
 				>
 					Stage file
+				</NButton>
+				<NButton
+					v-else-if="activeFile?.area === EFileArea.Staged"
+					test-id="unstage-file-btn-diff"
+					size="tiny"
+					type="warning"
+					secondary
+					:loading="moving"
+					@click.stop="moveFileTo(EFileArea.Unstaged)"
+				>
+					Unstage file
 				</NButton>
 			</div>
 
@@ -140,7 +180,7 @@
 			class="file-diff__body"
 		>
 			<div
-				v-if="historyOn"
+				v-if="historyOn && hasHistory"
 				test-id="file-history-panel"
 				class="file-diff__history"
 			>
@@ -148,7 +188,21 @@
 					History
 				</div>
 				<div
-					v-if="!historyEntries.length"
+					v-if="historyLoading && !historyEntries.length"
+					test-id="file-history-loading"
+					class="file-diff__history-empty"
+				>
+					Loading history…
+				</div>
+				<div
+					v-else-if="historyError"
+					test-id="file-history-error"
+					class="file-diff__history-empty file-diff__history-empty--error"
+				>
+					Could not load the history: {{ historyError }}
+				</div>
+				<div
+					v-else-if="!historyEntries.length"
 					test-id="file-history-empty"
 					class="file-diff__history-empty"
 				>
@@ -170,11 +224,19 @@
 			<!-- Blame needs its own editor: Monaco's diff view does not render injected text,
 			     so annotations added to the modified side stay invisible there. -->
 			<div
-				v-if="blameOn && !blame.length"
+				v-if="blameOn && blameLoading"
 				test-id="blame-loading"
 				class="file-diff__blame-loading"
 			>
 				Loading blame…
+			</div>
+
+			<div
+				v-else-if="blameOn && !blame.length"
+				test-id="blame-error"
+				class="file-diff__blame-loading file-diff__blame-loading--error"
+			>
+				Blame is not available: {{ blameError }}
 			</div>
 
 			<div
@@ -260,6 +322,9 @@ import {useNotify} from '@/composables/useNotify';
 import type {IHunk} from '@/domain/services/patch';
 import type {IFileHistoryEntry} from '@/domain/services/fileHistory';
 import {EFileArea, EFileStatus} from '@/domain';
+import type {IFileStatus} from '@/domain';
+import {useDiffViewSettings} from '@/composables/useDiffViewSettings';
+import type {TDiffView} from '@/composables/useDiffViewSettings';
 
 const emit = defineEmits<{
 	close: []
@@ -283,24 +348,73 @@ const {activePath} = useGit();
 const {loadStatus} = useWorkingTree();
 const {stageFile} = useStagingActions();
 const {formatDate} = useDateFormat();
-const {original, modified, originalImage, modifiedImage, loadCount, patch, hunkActions, applyHunk, loadDiff} = useFileDiff();
-const {entries: historyEntries, blame, loadHistory, loadBlame, clear: clearHistory} = useFileHistory();
+const {original, modified, originalImage, modifiedImage, loadCount, patch, hunkActions, applyHunk, loadDiff, activeFile, activeRevisions} = useFileDiff();
+const {
+	entries: historyEntries,
+	loading: historyLoading,
+	historyError,
+	blame,
+	blameLoading,
+	blameError,
+	loadHistory,
+	loadBlame,
+	clear: clearHistory,
+} = useFileHistory();
+const {status} = useWorkingTree();
+const {unstageFile} = useStagingActions();
+const {diffView, lineNumbersOn} = useDiffViewSettings();
 const notify = useNotify();
 
-type TabKey = 'unstaged' | 'fileDiff' | 'gitDiff';
-
-const activeTab = ref<TabKey>('fileDiff');
-
-const tabs: {key: TabKey; label: string}[] = [
-	{key: 'unstaged', label: 'Unstaged'},
-	{key: 'fileDiff', label: 'File Diff'},
-	{key: 'gitDiff', label: 'Git Diff'},
+const VIEW_TABS: Array<{key: TDiffView; label: string; title: string}> = [
+	{key: 'fileDiff', label: 'File Diff', title: 'Old and new file side by side'},
+	{key: 'gitDiff', label: 'Git Diff', title: 'Removed and added lines in one column, as git prints them'},
 ];
+
+const AREA_TABS: Array<{key: EFileArea.Unstaged | EFileArea.Staged; label: string}> = [
+	{key: EFileArea.Unstaged, label: 'Unstaged'},
+	{key: EFileArea.Staged, label: 'Staged'},
+];
+
+const isWorkingTreeFile = computed(() => !!activeFile.value && activeFile.value.area !== EFileArea.Committed);
+
+// A file git has never committed (new, untracked or just added) has no history to show or blame.
+const isNewFile = computed(() => isWorkingTreeFile.value
+	&& (activeFile.value!.status === EFileStatus.Untracked || activeFile.value!.status === EFileStatus.Added));
+
+const hasHistory = computed(() => !!activeFile.value && !isNewFile.value);
+
+// Blame annotates the new side, so a deleted file has nothing to blame.
+const canBlame = computed(() => hasHistory.value
+	&& activeFile.value!.status !== EFileStatus.Deleted
+	&& !isConflictFile.value
+	&& imageKind.value !== 'raster');
+
+// The same file's entry in the other area, when part of it is staged and part is not.
+const otherAreaFile = computed((): IFileStatus | null => {
+	const file = activeFile.value;
+
+	if (!file || !isWorkingTreeFile.value) return null;
+
+	const other = file.area === EFileArea.Staged ? status.value.unstaged : status.value.staged;
+
+	return other.find(f => f.path === file.path) ?? null;
+});
+
+function showArea(area: EFileArea): void {
+	const other = otherAreaFile.value;
+
+	if (other && other.area === area) {
+		void loadDiff(other);
+	}
+}
 
 const language = computed(() => getMonacoLanguage(activePath.value ?? ''));
 
 const pathParts = computed(() => (activePath.value ?? '').split('/'));
 const isConflictFile = computed(() => modified.value.includes('<<<<<<<'));
+
+// A raster image and a conflicted file are not shown in the diff editor.
+const hasTextDiff = computed(() => !isConflictFile.value && imageKind.value !== 'raster');
 
 // ── Image preview ────────────────────────────────────────────────────────────
 
@@ -330,9 +444,37 @@ const previewModified = computed<IImageSide | null>(() => {
 		: null;
 });
 
-async function handleStageFile(): Promise<void> {
-	if (!activePath.value) return;
-	await stageFile(activePath.value);
+const moving = ref(false);
+
+// Stages or unstages the whole file, then keeps showing it from where it went - or closes the
+// diff once the file has no changes left in either area.
+async function moveFileTo(area: EFileArea.Staged | EFileArea.Unstaged): Promise<void> {
+	const file = activeFile.value;
+
+	if (!file || moving.value) return;
+
+	moving.value = true;
+
+	try {
+		const moved = area === EFileArea.Staged ? await stageFile(file.path) : await unstageFile(file.path);
+
+		if (!moved) return;
+
+		await loadStatus();
+
+		const list = area === EFileArea.Staged ? status.value.staged : status.value.unstaged;
+		const target = list.find(f => f.path === file.path);
+
+		if (target) {
+			await loadDiff(target);
+		}
+		else {
+			emit('close');
+		}
+	}
+	finally {
+		moving.value = false;
+	}
 }
 
 let diffEditor: editor.IStandaloneDiffEditor | null = null;
@@ -612,7 +754,11 @@ async function toggleBlame(): Promise<void> {
 	}
 
 	if (activePath.value) {
-		await loadBlame(activePath.value, historyRevision.value ?? undefined);
+		// A commit's file is blamed as that commit left it; a working-tree file as it is now.
+		const revision = historyRevision.value
+			?? (activeFile.value?.area === EFileArea.Committed ? activeRevisions.value[0] : undefined);
+
+		await loadBlame(activePath.value, revision);
 	}
 }
 
@@ -641,7 +787,8 @@ onBeforeUnmount(() => {
 	monaco = null;
 });
 
-const blameEditorOptions = {
+const blameEditorOptions = computed(() => ({
+	lineNumbers: lineNumbersOn.value ? 'on' as const : 'off' as const,
 	readOnly: true,
 	scrollBeyondLastLine: false,
 	minimap: {enabled: false},
@@ -650,10 +797,13 @@ const blameEditorOptions = {
 	fontFamily: '"JetBrains Mono", "Fira Code", monospace',
 	renderLineHighlight: 'none' as const,
 	'bracketPairColorization.enabled': false,
-};
+}));
 
-const editorOptions = {
-	renderSideBySide: true,
+const editorOptions = computed(() => ({
+	renderSideBySide: diffView.value === 'fileDiff',
+	// Monaco falls back to one column on a narrow pane unless told otherwise; the tab decides.
+	useInlineViewWhenSpaceIsLimited: false,
+	lineNumbers: lineNumbersOn.value ? 'on' as const : 'off' as const,
 	readOnly: false,
 	scrollBeyondLastLine: false,
 	minimap: {enabled: false},
@@ -664,7 +814,11 @@ const editorOptions = {
 	'bracketPairColorization.enabled': false,
 	glyphMargin: true,
 	renderMarginRevertIcon: false,
-};
+}));
+
+// The editor component reads its options when it mounts; later changes are applied here.
+watch(editorOptions, options => diffEditor?.updateOptions(options));
+watch(blameEditorOptions, options => blameEditor?.updateOptions(options));
 
 </script>
 
@@ -828,8 +982,14 @@ const editorOptions = {
 		display: flex;
 		align-items: center;
 		justify-content: center;
+		padding: 0 24px;
+		text-align: center;
 		font-size: 12px;
 		color: $text-muted;
+
+		&--error {
+			color: $color-danger;
+		}
 	}
 
 	&__history {
@@ -854,6 +1014,11 @@ const editorOptions = {
 		padding: 10px;
 		font-size: 11px;
 		color: $text-dim;
+		word-break: break-word;
+
+		&--error {
+			color: $color-danger;
+		}
 	}
 
 	&__history-item {

@@ -11,7 +11,11 @@ const
 	entries = ref<Array<IFileHistoryEntry>>([]),
 	blame = ref<Array<IBlameLine>>([]),
 	historyPath = ref<string | null>(null),
-	loading = ref(false);
+	loading = ref(false),
+	historyError = ref(''),
+	blameLoading = ref(false),
+	// Why blame failed, shown in place of the annotations; empty when it did not.
+	blameError = ref('');
 
 export function useFileHistory() {
 	const {callGit} = useGit();
@@ -22,6 +26,7 @@ export function useFileHistory() {
 	 */
 	async function loadHistory(path: string): Promise<void> {
 		historyPath.value = path;
+		historyError.value = '';
 		loading.value = true;
 
 		try {
@@ -39,10 +44,10 @@ export function useFileHistory() {
 
 			entries.value = parseFileHistory(output);
 		}
-		catch {
-			// An untracked file has no history; an unreachable repo is reported by whatever
-			// triggered the load. Either way the panel shows "no history" rather than an error.
+		catch (err: unknown) {
+			// The viewer offers history only for files git knows, so a failure here is real.
 			entries.value = [];
+			historyError.value = err instanceof Error ? err.message : String(err);
 		}
 		finally {
 			loading.value = false;
@@ -54,6 +59,10 @@ export function useFileHistory() {
 	 * attributes uncommitted lines to the all-zero hash.
 	 */
 	async function loadBlame(path: string, rev?: string): Promise<void> {
+		blame.value = [];
+		blameError.value = '';
+		blameLoading.value = true;
+
 		try {
 			const output = await callGit(
 				'blame',
@@ -64,16 +73,27 @@ export function useFileHistory() {
 			);
 
 			blame.value = parseBlame(output);
+
+			if (!blame.value.length) {
+				blameError.value = 'Nothing to blame: the file is empty.';
+			}
 		}
-		catch {
-			// Binary files and paths with no commits cannot be blamed.
+		catch (err: unknown) {
+			// Binary files and paths with no commits cannot be blamed; say so rather than
+			// leaving the view waiting.
 			blame.value = [];
+			blameError.value = err instanceof Error ? err.message : String(err);
+		}
+		finally {
+			blameLoading.value = false;
 		}
 	}
 
 	function clear(): void {
 		entries.value = [];
 		blame.value = [];
+		blameError.value = '';
+		historyError.value = '';
 		historyPath.value = null;
 	}
 
@@ -82,6 +102,9 @@ export function useFileHistory() {
 		blame: readonly(blame),
 		historyPath: readonly(historyPath),
 		loading: readonly(loading),
+		historyError: readonly(historyError),
+		blameLoading: readonly(blameLoading),
+		blameError: readonly(blameError),
 		loadHistory,
 		loadBlame,
 		clear,

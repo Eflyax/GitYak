@@ -4,6 +4,20 @@
 		:width="svgWidth"
 		:height="svgHeight"
 	>
+		<defs>
+			<!-- Crops an author's picture to the node's circle, whatever the node's size. -->
+			<clipPath
+				:id="avatarClipId"
+				clipPathUnits="objectBoundingBox"
+			>
+				<circle
+					cx="0.5"
+					cy="0.5"
+					r="0.5"
+				/>
+			</clipPath>
+		</defs>
+
 		<!-- Connection paths -->
 		<path
 			v-for="edge in windowEdges"
@@ -74,8 +88,32 @@
 				:stroke-width="commit.hash === 'WORKING_TREE' ? 2 : hasInitials(commit) ? NODE_BORDER_WIDTH : 0"
 			/>
 
+			<template v-if="hasInitials(commit) && avatarUrl(commit.authorEmail)">
+				<image
+					test-id="graph-avatar"
+					:href="avatarUrl(commit.authorEmail)!"
+					:x="PADDING_LEFT + (commit.level ?? 0) * X_STEP - CIRCLE_R"
+					:y="PADDING_TOP + row(commit) * Y_STEP - ROW_MARGIN - CIRCLE_R"
+					:width="CIRCLE_R * 2"
+					:height="CIRCLE_R * 2"
+					:clip-path="`url(#${avatarClipId})`"
+					preserveAspectRatio="xMidYMid slice"
+					style="pointer-events: none;"
+				/>
+				<!-- The node's border, drawn again over the picture. -->
+				<circle
+					:cx="PADDING_LEFT + (commit.level ?? 0) * X_STEP"
+					:cy="PADDING_TOP + row(commit) * Y_STEP - ROW_MARGIN"
+					:r="CIRCLE_R"
+					fill="none"
+					:style="{stroke: getGraphShadeColor(commit.level ?? 0)}"
+					:stroke-width="NODE_BORDER_WIDTH"
+					style="pointer-events: none;"
+				/>
+			</template>
+
 			<text
-				v-if="hasInitials(commit)"
+				v-else-if="hasInitials(commit)"
 				:x="PADDING_LEFT + (commit.level ?? 0) * X_STEP"
 				:y="PADDING_TOP + row(commit) * Y_STEP - ROW_MARGIN"
 				text-anchor="middle"
@@ -91,7 +129,8 @@
 </template>
 
 <script setup lang="ts">
-import {computed} from 'vue';
+import {computed, useId} from 'vue';
+import {useGravatar} from '@/composables/useGravatar';
 import type {ICommit} from '@/domain';
 import {edgesInWindow} from '@/domain/services/rowWindow';
 import type {IGraphEdge} from '@/domain/services/rowWindow';
@@ -107,6 +146,9 @@ const LINE_WIDTH = 3;
 const ROW_MARGIN = 5;
 const CORNER_R = 8;
 const NODE_BORDER_WIDTH = 2;
+
+const {avatarUrl} = useGravatar();
+const avatarClipId = `graph-avatar-clip-${useId()}`;
 
 interface IEdge extends IGraphEdge {
 	key: string

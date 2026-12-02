@@ -104,7 +104,15 @@
 
 			<!-- Author -->
 			<div class="commit-details__author">
+				<img
+					v-if="authorAvatar"
+					test-id="commit-details-avatar"
+					class="commit-details__avatar"
+					:src="authorAvatar"
+					:alt="selectedCommit.authorName"
+				>
 				<div
+					v-else
 					class="commit-details__avatar"
 					:style="{background: authorColor}"
 				>
@@ -194,6 +202,7 @@ import {useWorkingTree} from '@/composables/useWorkingTree';
 import {useListNav} from '@/composables/useListNav';
 import {useGit} from '@/composables/useGit';
 import {useLayout} from '@/composables/useLayout';
+import {useGravatar} from '@/composables/useGravatar';
 import {useNotify} from '@/composables/useNotify';
 import {useDateFormat} from '@/composables/useDateFormat';
 import ChangedFileItem from './ChangedFileItem.vue';
@@ -324,6 +333,9 @@ const filesStatuses = computed(() => {
 });
 
 const authorColor = computed(() => getGraphColor(selectedCommit.value?.level ?? 0));
+
+const {avatarUrl} = useGravatar();
+const authorAvatar = computed(() => avatarUrl(selectedCommit.value?.authorEmail));
 
 const avatarLetter = computed(() => {
 	const name = selectedCommit.value?.authorName ?? '';
@@ -569,6 +581,7 @@ watch(
 		font-weight: 700;
 		height: 28px;
 		justify-content: center;
+		object-fit: cover;
 		width: 28px;
 	}
 

@@ -490,8 +490,19 @@ function getTitle(ref: IMergedRef): string {
 	color: $text-default;
 	white-space: nowrap;
 	flex-shrink: 0;
-	cursor: pointer;
+	// A chip is dragged onto another to merge, rebase or move it; the cursor says so.
+	cursor: grab;
 	pointer-events: auto;
+	transition: filter 0.12s ease, box-shadow 0.12s ease;
+
+	&:hover {
+		filter: brightness(1.25);
+		box-shadow: 0 0 0 1px color-mix(in srgb, #{$text-white} 45%, transparent);
+	}
+
+	&:active {
+		cursor: grabbing;
+	}
 
 	&--active {
 		color: $text-white;
@@ -503,6 +514,13 @@ function getTitle(ref: IMergedRef): string {
 
 	&--overflow {
 		color: $text-white;
+		// Only a count: it expands the list on hover and cannot be dragged.
+		cursor: default;
+
+		&:hover {
+			filter: none;
+			box-shadow: none;
+		}
 	}
 
 	&--drop-target {

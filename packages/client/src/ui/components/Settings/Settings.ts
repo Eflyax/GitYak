@@ -22,6 +22,7 @@ import type {TDateFormat} from '@/domain/services/dateFormat';
 import {APP_VERSION, useUpdateCheck} from '@/composables/useUpdateCheck';
 import type {TUpdateCheckStatus} from '@/composables/useUpdateCheck';
 import {useUpdateInstall} from '@/composables/useUpdateInstall';
+import {useGravatar} from '@/composables/useGravatar';
 import {formatProgress} from '@/domain/services/updateProgress';
 import type {TUpdatePhase} from '@/domain/services/updateProgress';
 import {DOWNLOAD_PAGE_URL, WEBSITE_URL} from '@/domain/services/updates';
@@ -39,6 +40,7 @@ const
 	{globalCommitTemplate, globalBranchTemplates} = useTemplates(),
 	updateCheck = useUpdateCheck(),
 	updateInstall = useUpdateInstall(),
+	gravatar = useGravatar(),
 	isTauri = isTauriRuntime;
 
 const DATE_FORMAT_SAMPLE = '2026-11-03 14:05';
@@ -180,6 +182,10 @@ export default defineComponent({
 
 		proxyJumpEnabled(): boolean {
 			return sshProxyJump.enabled.value;
+		},
+
+		gravatarEnabled(): boolean {
+			return gravatar.enabled.value;
 		},
 
 		autoCheckUpdates(): boolean {
@@ -371,6 +377,10 @@ export default defineComponent({
 			finally {
 				this.proxyJumpBusy = false;
 			}
+		},
+
+		onGravatarInput(value: boolean): void {
+			gravatar.enabled.value = value;
 		},
 
 		onAutoCheckUpdatesInput(value: boolean): void {

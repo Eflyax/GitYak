@@ -86,3 +86,26 @@ test('the expanded refs of a commit stay open while a context menu from them is 
 	await page.mouse.move(5, 300);
 	await expect(wrapper).not.toHaveClass(/tags-wrapper--expanded/);
 });
+
+test('a branch or tag chip in the graph shows it can be dragged and lights up under the pointer', async ({page, repo, openRepo}) => {
+	repo.commit('Initial', {'README.md': '# repo\n'});
+
+	await openRepo(page, repo.path);
+	await waitForRepoLoaded(page);
+	await waitForCommitRow(page, 'Initial');
+
+	const chip = refChip(page, 'branch:master');
+	const look = () => chip.evaluate(el => {
+		const style = getComputedStyle(el);
+
+		return {cursor: style.cursor, filter: style.filter, shadow: style.boxShadow};
+	});
+
+	const before = await look();
+
+	expect(before.cursor).toBe('grab');
+
+	await chip.hover();
+	await expect.poll(async () => (await look()).filter).not.toBe(before.filter);
+	expect((await look()).shadow).not.toBe(before.shadow);
+});

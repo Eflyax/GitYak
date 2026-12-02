@@ -116,6 +116,21 @@
 					</p>
 				</div>
 				<div class="settings__row">
+					<div class="settings__toggle">
+						<n-switch
+							test-id="settings-gravatar-switch"
+							:value="gravatarEnabled"
+							@update:value="onGravatarInput"
+						/>
+						<span class="settings__label">Show authors' Gravatar pictures</span>
+					</div>
+					<p class="settings__hint">
+						In the commit graph and the commit details, in place of the initials. Each
+						author's e-mail address is sent to gravatar.com as a hash; authors without a
+						picture keep their initials.
+					</p>
+				</div>
+				<div class="settings__row">
 					<label class="settings__label">Themes directory</label>
 					<n-input
 						:value="themesDir"

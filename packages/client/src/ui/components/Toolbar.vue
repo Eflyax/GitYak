@@ -55,6 +55,7 @@
 		</div>
 
 		<div class="profile">
+			<ToolbarVersion />
 			<button
 				type="button"
 				test-id="activity-log"
@@ -106,6 +107,7 @@ import {useConnectionStatus} from '@/composables/useConnectionStatus';
 import {useCommands} from '@/composables/useCommands';
 import ReferenceModal from './ReferenceModal.vue';
 import PushRejectedDialog from './PushRejectedDialog.vue';
+import ToolbarVersion from './ToolbarVersion.vue';
 import {EReferenceModalType, EGitErrorCode, EServerType, GitError} from '@/domain';
 import {isMacHost} from '@/infrastructure/platform';
 
