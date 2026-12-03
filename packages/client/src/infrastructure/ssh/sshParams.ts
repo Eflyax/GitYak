@@ -28,7 +28,15 @@ export function isValidSshUser(user: string): boolean {
  * only a leading `-`, control characters and empty values are refused.
  */
 export function isValidSshKeyPath(keyPath: string): boolean {
-	return keyPath.length > 0 && !keyPath.startsWith('-') && !/[\u0000-\u001f]/.test(keyPath);
+	if (keyPath.length === 0 || keyPath.startsWith('-')) return false;
+
+	// Reject control characters (U+0000–U+001F). Checked by code point rather than a regex,
+	// which would need literal control characters in it (no-control-regex).
+	for (let i = 0; i < keyPath.length; i++) {
+		if (keyPath.charCodeAt(i) <= 0x1f) return false;
+	}
+
+	return true;
 }
 
 export function isValidSshPort(port: number): boolean {
