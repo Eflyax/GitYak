@@ -341,17 +341,27 @@ pub fn map_pkexec_result(spawn: Result<(Option<i32>, String), std::io::ErrorKind
     }
 }
 
-/// Installs a .deb with `pkexec apt-get install -y <path>`: polkit asks for the password, apt
-/// resolves dependencies. The path is passed as its own argument, never through a shell.
-pub fn install_deb(path: &Path) -> Result<InstallOutcome, String> {
+/// The CLI flag that runs the privileged install step: `<exe> --install-verified-deb <path> <sig>`.
+pub const INSTALL_FLAG: &str = "--install-verified-deb";
+
+/// Installs the verified .deb as root by re-executing this same binary (the root-owned
+/// `/usr/bin/git-yak`) through pkexec in its privileged install mode. polkit asks for the
+/// password; the signature is re-checked on the root side, on a copy the user cannot swap, so
+/// the bytes apt-get installs are exactly the bytes that were verified.
+///
+/// This closes the window a plain `pkexec apt-get install <user-writable path>` leaves open:
+/// a process running as the same user could replace the file after a user-space check and while
+/// the password dialog waits, and root apt-get would then install the swapped, unsigned package.
+pub fn install_deb(path: &Path, signature_b64: &str) -> Result<InstallOutcome, String> {
     if !path.is_absolute() {
         return Err("Installing the update failed: the package path is not absolute.".to_string());
     }
+    let exe = launch_exe()?;
     let spawn = Command::new(PKEXEC)
-        .arg(APT_GET)
-        .arg("install")
-        .arg("-y")
+        .arg(&exe)
+        .arg(INSTALL_FLAG)
         .arg(path)
+        .arg(signature_b64)
         .stdin(Stdio::null())
         .output()
         .map(|out| (out.status.code(), String::from_utf8_lossy(&out.stderr).into_owned()))
@@ -359,8 +369,93 @@ pub fn install_deb(path: &Path) -> Result<InstallOutcome, String> {
     map_pkexec_result(spawn)
 }
 
-/// Installs `path` if it is the .deb the last `download_verified_deb` produced, after checking
-/// its signature again (it has waited in the temp dir since). The file is deleted once installed.
+/// If this process was started as `<exe> --install-verified-deb <path> <signature>` (by pkexec,
+/// as root), performs the privileged install and returns the exit code the process should end
+/// with; returns None for a normal launch. Call first thing at startup, before any GUI exists.
+pub fn maybe_run_privileged_install() -> Option<i32> {
+    let args: Vec<String> = std::env::args().collect();
+    let pos = args.iter().position(|a| a == INSTALL_FLAG)?;
+    match (args.get(pos + 1), args.get(pos + 2)) {
+        (Some(path), Some(signature)) => Some(run_privileged_install(Path::new(path), signature)),
+        _ => {
+            eprintln!("Usage: {INSTALL_FLAG} <path> <signature>");
+            Some(2)
+        }
+    }
+}
+
+/// Runs as root (invoked by pkexec). Returns the exit code to end with: 0 or apt-get's own code
+/// on a completed install (so the caller's `map_pkexec_result` still recognises e.g. a dpkg
+/// lock), or 3 when staging or signature verification failed (the reason is on stderr).
+fn run_privileged_install(user_path: &Path, signature_b64: &str) -> i32 {
+    match privileged_install_inner(user_path, signature_b64) {
+        Ok(code) => code,
+        Err(msg) => {
+            eprintln!("{msg}");
+            3
+        }
+    }
+}
+
+/// Copies the user's .deb into a fresh, root-owned 0700 directory, verifies the copy against
+/// UPDATE_PUBLIC_KEY, then installs that copy with apt-get. Verifying the root-owned copy (not the
+/// user-writable original) is what makes the installed bytes the verified bytes.
+fn privileged_install_inner(user_path: &Path, signature_b64: &str) -> Result<i32, String> {
+    if !user_path.is_absolute() {
+        return Err("Installing the update failed: the package path is not absolute.".to_string());
+    }
+    let dir = make_root_staging_dir()?;
+    let result = (|| -> Result<i32, String> {
+        let copy = dir.join("update.deb");
+        std::fs::copy(user_path, &copy).map_err(|e| format!("Cannot stage the update: {e}"))?;
+        let data = std::fs::read(&copy).map_err(|e| format!("Cannot read the staged update: {e}"))?;
+        verify_signature(&data, signature_b64, UPDATE_PUBLIC_KEY)?;
+        // apt-get inherits stdio, so its own messages reach pkexec's captured stderr; `--` keeps
+        // the path a positional even in the impossible case it began with a dash.
+        let status = Command::new(APT_GET)
+            .arg("install")
+            .arg("-y")
+            .arg("--")
+            .arg(&copy)
+            .stdin(Stdio::null())
+            .status()
+            .map_err(|e| format!("Installing the update failed: cannot run apt-get ({}).", e.kind()))?;
+        Ok(status.code().unwrap_or(1))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
+/// A fresh directory in the temp dir, created non-recursively with mode 0700. As root the owner
+/// is root, so no other user can write into it; a pre-existing path makes the create fail rather
+/// than reuse a directory someone else made. The name carries a random suffix.
+#[cfg(unix)]
+fn make_root_staging_dir() -> Result<PathBuf, String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let mut name = String::from("gityak-root-install-");
+    let mut rnd = [0u8; 8];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut rnd))
+        .map_err(|e| format!("Cannot create a staging directory for the update: {e}"))?;
+    for b in rnd {
+        name.push_str(&format!("{b:02x}"));
+    }
+    let dir = std::env::temp_dir().join(name);
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| format!("Cannot create a staging directory for the update: {e}"))?;
+    Ok(dir)
+}
+
+#[cfg(not(unix))]
+fn make_root_staging_dir() -> Result<PathBuf, String> {
+    Err(ONLY_ON_LINUX.to_string())
+}
+
+/// Installs `path` if it is the .deb the last `download_verified_deb` produced. A user-space
+/// signature check gives a fast, friendly error; the authoritative check runs as root inside the
+/// privileged step (`run_privileged_install`). The file is deleted once installed.
 pub fn install_verified_deb(path: &Path) -> Result<InstallOutcome, String> {
     let signature = match &*lock_verified() {
         Some((verified, signature)) if verified == path => signature.clone(),
@@ -369,7 +464,7 @@ pub fn install_verified_deb(path: &Path) -> Result<InstallOutcome, String> {
     let data = std::fs::read(path).map_err(|e| format!("Cannot read the downloaded update: {e}"))?;
     verify_signature(&data, &signature, UPDATE_PUBLIC_KEY)?;
 
-    let outcome = install_deb(path)?;
+    let outcome = install_deb(path, &signature)?;
     if outcome == InstallOutcome::Installed {
         *lock_verified() = None;
         let _ = std::fs::remove_file(path);

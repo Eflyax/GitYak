@@ -66,6 +66,11 @@ fn restart_after_update(app: tauri::AppHandle) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A privileged install step re-executes this binary through pkexec; it runs and exits before
+    // any GUI is created, so a normal launch is unaffected.
+    if let Some(code) = deb_update::maybe_run_privileged_install() {
+        std::process::exit(code);
+    }
     // Before anything else: once an update replaced the binary, current_exe() no longer names it.
     deb_update::remember_launch_exe();
     tauri::Builder::default()

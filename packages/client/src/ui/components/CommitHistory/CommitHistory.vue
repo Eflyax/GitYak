@@ -207,6 +207,7 @@ import {useLayout} from '@/composables/useLayout';
 import {useContextMenu} from '@/composables/useContextMenu';
 import {useGit} from '@/composables/useGit';
 import {useListNav} from '@/composables/useListNav';
+import {useCommands} from '@/composables/useCommands';
 import {useRepoMaintenance} from '@/composables/useRepoMaintenance';
 import type {ICommit} from '@/domain';
 import {computeRowWindow, scrollTopToReveal} from '@/domain/services/rowWindow';
@@ -230,7 +231,8 @@ const {loadBranches} = useBranches();
 const {currentProject} = useProject();
 const {loading} = useLayout();
 const {stashDrop, isGitRepo, initRepo, writeFile, callGit, commit} = useGit();
-const {register, unregister, setActive, enterList} = useListNav();
+const {register, unregister, setActive, enterList, activeList} = useListNav();
+const {paletteOpen} = useCommands();
 const {ensureCommitGraph} = useRepoMaintenance();
 
 const {
@@ -485,6 +487,35 @@ function onContextMenu(commit: ICommit, event: MouseEvent): void {
 	contextMenuCommit({e: event, commit});
 }
 
+function isTypingTarget(target: EventTarget | null): boolean {
+	const el = target as HTMLElement | null;
+
+	if (!el) return false;
+
+	return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable;
+}
+
+// Backspace on a selected stash opens the same delete-stash confirmation the context
+// menu's "Delete stash" does. Only while the commit list drives the keyboard, so it does
+// not fire while typing in search or when another list/panel is active.
+function onKeydown(event: KeyboardEvent): void {
+	if (event.key !== 'Backspace') return;
+	if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+	if (activeList.value !== 'commits') return;
+	if (paletteOpen.value) return;
+	if (isTypingTarget(event.target)) return;
+
+	const selected = commits.value.find(c => c.hash === selectedHash.value);
+
+	if (!selected?.isStash) return;
+
+	event.preventDefault();
+
+	deleteStashId.value = selected.references?.[0]?.id ?? selected.hash;
+	deleteStashSubject.value = selected.subject;
+	showDeleteStashConfirm.value = true;
+}
+
 onMounted(() => {
 	refresh();
 	register('commits', {
@@ -494,10 +525,12 @@ onMounted(() => {
 		moveRight: () => { enterList(['staging', 'commitFiles']); },
 	});
 	setActive('commits');
+	document.addEventListener('keydown', onKeydown);
 });
 
 onUnmounted(() => {
 	unregister('commits');
+	document.removeEventListener('keydown', onKeydown);
 	resizeObserver.disconnect();
 	cancelAnimationFrame(frame);
 	scrollEl.value?.removeEventListener('scroll', onScroll);

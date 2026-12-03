@@ -69,9 +69,10 @@ export class WebSocketClient implements ITransportClient {
 		this.ws = new WebSocket(this.url);
 
 		this.ws.onopen = () => {
-			// An empty token means this peer has no auth gate - the Rust remote worker,
-			// which is reachable only through the SSH tunnel and deliberately has none.
-			// Sending an auth frame there would wait forever for an ack that never comes.
+			// An empty token means this peer has no auth gate - e.g. an older remote worker
+			// that printed no token on its SERVER_READY line. Sending an auth frame there would
+			// wait forever for an ack that never comes. A worker that did print a token takes the
+			// authenticated path below, like the Bun server.
 			if (!this.token) {
 				const wasReconnect = this.attempt > 0;
 

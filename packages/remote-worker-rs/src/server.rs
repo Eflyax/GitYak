@@ -15,19 +15,69 @@ pub type WatcherHandle = notify_debouncer_mini::Debouncer<notify::RecommendedWat
 pub struct AppState {
 	pub last_heartbeat: Arc<Mutex<Instant>>,
 	pub watcher: Arc<Mutex<Option<WatcherHandle>>>,
+	/// The per-session secret a client must present before any command is dispatched.
+	pub token: Arc<String>,
 }
 
-pub fn make_router(last_heartbeat: Arc<Mutex<Instant>>) -> Router {
+pub fn make_router(last_heartbeat: Arc<Mutex<Instant>>, token: String) -> Router {
 	Router::new()
 		.route("/", get(ws_handler))
 		.with_state(AppState {
 			last_heartbeat,
 			watcher: Arc::new(Mutex::new(None)),
+			token: Arc::new(token),
 		})
 }
 
 async fn ws_handler(ws: WebSocketUpgrade, State(state): State<AppState>) -> Response {
 	ws.on_upgrade(|socket| handle_socket(socket, state))
+}
+
+enum AuthResult {
+	Ok,
+	BadToken,
+	NotAuthFrame,
+}
+
+/// Classifies the first frame on an unauthenticated socket: a well-formed auth frame whose token
+/// matches, one whose token does not, or anything that is not an auth frame at all.
+fn check_auth(text: &str, expected: &str) -> AuthResult {
+	let value: serde_json::Value = match serde_json::from_str(text) {
+		Ok(v) => v,
+		Err(_) => return AuthResult::NotAuthFrame,
+	};
+	if value.get("type").and_then(|t| t.as_str()) != Some("auth") {
+		return AuthResult::NotAuthFrame;
+	}
+	match value.get("token").and_then(|t| t.as_str()) {
+		Some(token) if token == expected => AuthResult::Ok,
+		_ => AuthResult::BadToken,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn accepts_the_matching_token() {
+		assert!(matches!(check_auth(r#"{"type":"auth","token":"abc"}"#, "abc"), AuthResult::Ok));
+	}
+
+	#[test]
+	fn rejects_a_wrong_or_missing_token() {
+		assert!(matches!(check_auth(r#"{"type":"auth","token":"nope"}"#, "abc"), AuthResult::BadToken));
+		assert!(matches!(check_auth(r#"{"type":"auth"}"#, "abc"), AuthResult::BadToken));
+	}
+
+	#[test]
+	fn a_command_frame_is_not_an_auth_frame() {
+		assert!(matches!(
+			check_auth(r#"{"requestId":"1","command":"gitCall","repo_path":"/","args":[]}"#, "abc"),
+			AuthResult::NotAuthFrame
+		));
+		assert!(matches!(check_auth("not json", "abc"), AuthResult::NotAuthFrame));
+	}
 }
 
 async fn handle_socket(socket: WebSocket, state: AppState) {
@@ -59,8 +109,34 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
 		}
 	});
 
+	// The socket starts unauthenticated. The only frame accepted before the client presents the
+	// session token is the auth frame; any command sent first is refused and the socket closed.
+	let mut authenticated = false;
+
 	while let Some(Ok(msg)) = stream.next().await {
 		if let Message::Text(text) = msg {
+			if !authenticated {
+				match check_auth(&text, &state.token) {
+					AuthResult::Ok => {
+						authenticated = true;
+						let _ = tx.send(serde_json::json!({"type": "auth", "status": "success"}).to_string());
+						continue;
+					}
+					AuthResult::BadToken => {
+						let _ = tx.send(
+							serde_json::json!({"type": "auth", "status": "error", "message": "Invalid token"}).to_string(),
+						);
+						break;
+					}
+					AuthResult::NotAuthFrame => {
+						let _ = tx.send(
+							serde_json::json!({"status": "error", "message": "Not authenticated"}).to_string(),
+						);
+						break;
+					}
+				}
+			}
+
 			let response = crate::commands::dispatch(&text, &state, &tx).await;
 
 			if let Some(response) = response {

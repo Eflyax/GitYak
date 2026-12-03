@@ -107,7 +107,7 @@ test('switching the open project redraws the sidebar branches and tags', async (
 	}
 });
 
-test('switching projects with a file diff open still redraws the sidebar branches', async ({page}) => {
+test('switching projects closes an open file diff and redraws the sidebar branches', async ({page}) => {
 	const other = createTempRepo();
 
 	try {
@@ -143,8 +143,6 @@ test('switching projects with a file diff open still redraws the sidebar branche
 			await waitForCommitRow(page, 'Commit in first');
 			await expect(sidebarLocalBranch(page, 'only-in-first')).toBeVisible();
 
-			// A file diff replaces the commit history pane, so whatever the history reloads on
-			// a project switch is not reloaded here.
 			await page.locator('.commit-row__message:has-text("Commit in first")').first().click();
 			await byTestId(page, 'changed-file').filter({hasText: 'README.md'}).click();
 			await byTestId(page, 'close-file-diff-btn').waitFor({state: 'visible', timeout: 10_000});
@@ -154,10 +152,10 @@ test('switching projects with a file diff open still redraws the sidebar branche
 			await byTestId(page, 'command-palette-item-open-repo').click();
 			await byTestId(page, 'command-palette-subitem-second-project').click();
 
-			// Opening a diff collapses the sidebar; expand it again without leaving the diff,
-			// so the branch list is read while the commit history is still unmounted.
-			await byTestId(page, 'sidebar-toggle-btn').click();
-
+			// The diff showed a file of the previous repository, so it closes; the commit history
+			// and the sidebar the diff had collapsed come back with the new project's refs.
+			await expect(byTestId(page, 'close-file-diff-btn')).toHaveCount(0);
+			await waitForCommitRow(page, 'Commit in other');
 			await expect(sidebarLocalBranch(page, 'only-in-other')).toBeVisible({timeout: 10_000});
 			await expect(sidebarLocalBranch(page, 'only-in-first')).toHaveCount(0);
 		}

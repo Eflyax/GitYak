@@ -11,6 +11,17 @@ use tokio::net::TcpListener;
 
 const PID_FILE: &str = "/tmp/gityak.pid";
 
+/// A 256-bit hex token read from the OS CSPRNG. The worker binds a loopback TCP port that every
+/// local user on the host shares, so without a secret any of them could drive it as this user.
+/// The token is printed only on the SERVER_READY line (which travels over the authenticated ssh
+/// channel to our own client) and then required on the WebSocket before any command runs.
+fn generate_token() -> String {
+	let mut bytes = [0u8; 32];
+	let mut f = std::fs::File::open("/dev/urandom").expect("Failed to open /dev/urandom");
+	std::io::Read::read_exact(&mut f, &mut bytes).expect("Failed to read /dev/urandom");
+	bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 #[tokio::main]
 async fn main() {
 	if std::env::args().any(|a| a == "--version") {
@@ -33,7 +44,8 @@ async fn main() {
 		.expect("Failed to bind port");
 	let actual_port = listener.local_addr().unwrap().port();
 
-	println!("SERVER_READY|PORT:{actual_port}");
+	let token = generate_token();
+	println!("SERVER_READY|PORT:{actual_port}|TOKEN:{token}");
 
 	if oneshot {
 		let hb = last_heartbeat.clone();
@@ -68,6 +80,6 @@ async fn main() {
 		std::process::exit(0);
 	});
 
-	let app = server::make_router(last_heartbeat);
+	let app = server::make_router(last_heartbeat, token);
 	axum::serve(listener, app).await.unwrap();
 }

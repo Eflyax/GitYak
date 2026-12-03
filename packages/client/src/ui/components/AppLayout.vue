@@ -103,6 +103,7 @@
 import {computed, onMounted, onUnmounted, watch} from 'vue';
 import {onOpenUrl, getCurrent} from '@tauri-apps/plugin-deep-link';
 import {EServerType} from '@/domain';
+import {isValidSshHost, isValidSshUser, isValidSshKeyPath} from '@/infrastructure/ssh/sshParams';
 import {filterProjects, openFrequency} from '@/domain/services/projectSearch';
 import {useWindowFocus} from '@/composables/useWindowFocus';
 import {useWorkingTree} from '@/composables/useWorkingTree';
@@ -170,9 +171,12 @@ const {isSummaryEmpty} = useCommitForm();
 const {managerVisible, confirmLeave} = useProjectManager();
 
 // Switching to another project - from the manager, the rail or the palette - leaves the
-// manager. Saving the open project replaces its object too, so the id is what is watched.
+// manager, and closes an open file diff: its path belongs to the previous repository. Saving
+// the open project replaces its object too, so the id is what is watched.
 watch(() => currentProject.value?.id, () => {
 	showProjectManager.value = false;
+	activePath.value = null;
+	closeFileDiff();
 });
 
 const isWorkingTreeSelected = computed(() => selectedHashes.value[0] === 'WORKING_TREE' || !selectedHashes.value.length);
@@ -246,14 +250,36 @@ function handleGitYakUrl(url: string): void {
 		return;
 	}
 
+	const serverType = parsed.searchParams.get('serverType') === 'ssh' ? EServerType.SSH : EServerType.Bun;
+	const port = Number(parsed.searchParams.get('port')) || (server === 'localhost' ? 3000 : 22);
+	const sshUser = parsed.searchParams.get('sshUser') || undefined;
+	const sshKeyPath = parsed.searchParams.get('sshKeyPath') || undefined;
+
+	// A deep link is attacker-controlled input (it can be triggered from a web page), so an SSH
+	// link - which makes the app spawn ssh/scp and forward the local agent to the named host -
+	// is validated and confirmed before anything connects. A bad value is dropped silently
+	// rather than opened. (The SshTunnelClient constructor validates again as the real guard.)
+	if (serverType === EServerType.SSH) {
+		if (!isValidSshHost(server) || (sshUser !== undefined && !isValidSshUser(sshUser)) || (sshKeyPath !== undefined && !isValidSshKeyPath(sshKeyPath))) {
+			return;
+		}
+
+		const where = sshUser ? `${sshUser}@${server}` : server;
+		const confirmed = window.confirm(`Connect to the SSH host ${where}${port === 22 ? '' : `:${port}`} and open ${path}?\n\nThis was requested by a link. Only continue if you trust it.`);
+
+		if (!confirmed) {
+			return;
+		}
+	}
+
 	const created = addProject({
 		alias: parsed.searchParams.get('alias') || path,
 		path,
 		server,
-		port: Number(parsed.searchParams.get('port')) || (server === 'localhost' ? 3000 : 22),
-		serverType: parsed.searchParams.get('serverType') === 'ssh' ? EServerType.SSH : EServerType.Bun,
-		sshUser: parsed.searchParams.get('sshUser') || undefined,
-		sshKeyPath: parsed.searchParams.get('sshKeyPath') || undefined,
+		port,
+		serverType,
+		sshUser,
+		sshKeyPath,
 		color: parsed.searchParams.get('color') || undefined,
 	});
 

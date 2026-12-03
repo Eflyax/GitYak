@@ -6,6 +6,7 @@ import {WebSocketClient} from '../websocket/WebSocketClient';
 import type {IGitProcess, ITransportClient} from '../ITransportClient';
 import {runSpawnedGit, streamEncoding} from '../spawnedGit';
 import {buildRemoteGitCommand} from './remoteGitCommand';
+import {assertValidSshParams} from './sshParams';
 import {ENetworkCommand} from '@/domain';
 import {useActivityLog} from '@/composables/useActivityLog';
 import {connectionStatusSink} from '@/composables/useConnectionStatus';
@@ -23,6 +24,10 @@ export class SshTunnelClient implements ITransportClient {
 	private tunnelChild: Child | null = null;
 	private wsClient: WebSocketClient | null = null;
 	private localPort = 0;
+	// Per-session token the remote worker prints on its SERVER_READY line (over the authenticated
+	// ssh channel) and then requires on the WebSocket, so another local user on a shared host who
+	// reaches the worker's loopback port cannot drive it without the secret.
+	private serverToken = '';
 	private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 	private dead = false;
 	private consecutiveHeartbeatFailures = 0;
@@ -44,7 +49,12 @@ export class SshTunnelClient implements ITransportClient {
 		private readonly user: string,
 		private readonly keyPath?: string,
 		private reportStatus = true,
-	) {}
+	) {
+		// Reject any field that could be read by ssh/scp as an option (e.g. a user/host starting
+		// with `-`) before it reaches the argument vector. This is the single chokepoint every
+		// connection-creation path flows through, so it guards deep links and imports alike.
+		assertValidSshParams(host, sshPort, user, keyPath);
+	}
 
 	private get cs(): IConnectionStatusSink {
 		return connectionStatusSink(this.reportStatus);
@@ -92,7 +102,7 @@ export class SshTunnelClient implements ITransportClient {
 
 			await this.createTunnel(remotePort);
 
-			this.wsClient = new WebSocketClient(`ws://127.0.0.1:${this.localPort}`, '', {reportStatus: this.reportStatus});
+			this.wsClient = new WebSocketClient(`ws://127.0.0.1:${this.localPort}`, this.serverToken, {reportStatus: this.reportStatus});
 			if (this.eventCallback) {
 				this.wsClient.onEvent(this.eventCallback);
 			}
@@ -193,11 +203,12 @@ export class SshTunnelClient implements ITransportClient {
 			));
 
 			cmd.stdout.addListener('data', (line: string) => {
-				const m = /SERVER_READY\|PORT:(\d+)/.exec(line);
+				const m = /SERVER_READY\|PORT:(\d+)(?:\|TOKEN:([0-9a-f]+))?/.exec(line);
 				if (m && !settled) {
 					settled = true;
 					clearTimeout(timeoutId);
 					const port = Number(m[1]);
+					this.serverToken = m[2] ?? '';
 					this.log({type: 'ssh', status: 'success', direction: 'response', message: `Remote worker ready on port ${port}`});
 					resolve(port);
 				}
@@ -246,7 +257,10 @@ export class SshTunnelClient implements ITransportClient {
 				...(this.keyPath ? ['-i', this.keyPath] : []),
 				'-L', `${this.localPort}:127.0.0.1:${remotePort}`,
 				'-N',
-				`${this.user}@${this.host}`,
+				// User via `-l` and host as its own argument: neither is ever concatenated into a
+				// token that ssh could parse as an option (both are validated in the constructor).
+				'-l', this.user,
+				this.host,
 			];
 
 			Command.create('ssh', args).spawn()
@@ -311,7 +325,9 @@ export class SshTunnelClient implements ITransportClient {
 			'-o', 'StrictHostKeyChecking=accept-new',
 			'-o', 'SendEnv=NONE',
 			...(this.keyPath ? ['-i', this.keyPath] : []),
-			`${this.user}@${this.host}`,
+			// User via `-l` and host as its own argument, so neither can be read as an ssh option.
+			'-l', this.user,
+			this.host,
 			remoteCmd,
 		];
 	}
