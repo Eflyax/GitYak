@@ -1,0 +1,40 @@
+# Runs the full gate (`yarn verify`: typechecks, lint, the Vitest suite, protocol parity, themes)
+# on every push to master and every pull request, and uploads coverage to Codecov. This is what
+# the README's CI and coverage badges reflect. Release builds live in release.yml (tag pushes); a
+# tag does not match `branches: [master]`, so this workflow does not run again during a release.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22'
+  YARN_VERSION: '4.17.1'
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-node-yarn
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          yarn-version: ${{ env.YARN_VERSION }}
+      - run: yarn verify
+      - name: Coverage
+        run: yarn test:coverage
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage/lcov.info
+          # Codecov hiccups, or a fork PR without the token, must not fail the build or redden
+          # the CI badge; coverage is reporting, not a gate.
+          fail_ci_if_error: false

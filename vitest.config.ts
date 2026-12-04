@@ -36,5 +36,27 @@ export default defineConfig({
 			'packages/website/src/**/*.spec.ts',
 			'scripts/**/*.spec.ts',
 		],
+		coverage: {
+			provider: 'v8',
+			// text: a summary in the CI log; lcov: the report Codecov ingests (coverage/lcov.info).
+			reporter: ['text', 'lcov'],
+			// Only the source the specs exercise - the packages whose specs are included above,
+			// minus the e2e workspace (its own Playwright runner) and the desktop shell's Rust.
+			include: [
+				'packages/client/src/**',
+				'packages/client/scripts/**',
+				'packages/protocol/src/**',
+				'packages/server/src/**',
+				'packages/website/src/**',
+				'scripts/**',
+			],
+			// Never counted against coverage: the specs themselves, type-only declarations, and
+			// build/config files that hold no runtime logic.
+			exclude: [
+				'**/*.spec.ts',
+				'**/*.d.ts',
+				'**/*.config.{ts,js}',
+			],
+		},
 	},
 });

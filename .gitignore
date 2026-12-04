@@ -16,6 +16,7 @@ packages/client/src-tauri/WixTools/
 packages/remote-worker-rs/target/
 
 # Build artifacts
+coverage/
 dist-linux/
 packages/client/dist-tauri-v1/
 packages/client/src-tauri-v1/target/
