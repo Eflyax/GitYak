@@ -3,6 +3,14 @@
 	<img alt="Logo" src="assets/icon.svg" width="200" />
 	<h2>Cross-platform GUI for Git.</h2>
 	<p><a href="https://gityak.com">gityak.com</a> · <a href="https://gityak.com/#download">Download</a> · <a href="https://gityak.com/changelog.html">Changelog</a></p>
+	<p>
+		<a href="https://github.com/Eflyax/GitYak/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Eflyax/GitYak/actions/workflows/ci.yml/badge.svg" /></a>
+		<a href="https://codecov.io/gh/Eflyax/GitYak"><img alt="Coverage" src="https://codecov.io/gh/Eflyax/GitYak/graph/badge.svg" /></a>
+		<a href="https://github.com/Eflyax/GitYak/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Eflyax/GitYak" /></a>
+		<a href="https://github.com/Eflyax/GitYak/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Eflyax/GitYak/total" /></a>
+		<a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/Eflyax/GitYak" /></a>
+		<img alt="Platforms: macOS, Windows, Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-blue" />
+	</p>
 </div>
 
 
