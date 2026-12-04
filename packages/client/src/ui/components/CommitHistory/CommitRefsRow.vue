@@ -35,7 +35,7 @@
 				:key="ref.id"
 				class="ref-tag"
 				:class="{'ref-tag--active': isActive(ref)}"
-				:style="{backgroundColor: isActive(ref) ? activeColor : shadeColor}"
+				:style="{backgroundColor: isActive(ref) ? activeColor : shadeColor, color: isActive(ref) ? activeInk : shadeInk}"
 				:title="getTitle(ref)"
 				:test-id="`ref-${ref.id}`"
 				draggable="true"
@@ -108,7 +108,7 @@
 			<div
 				v-if="!expanded && overflowCount > 0"
 				class="ref-tag ref-tag--overflow"
-				:style="{backgroundColor: shadeColor}"
+				:style="{backgroundColor: shadeColor, color: shadeInk}"
 				:title="`${overflowCount} more`"
 			>
 				<span class="ref-name">+{{ overflowCount }}</span>
@@ -123,7 +123,8 @@ import {useDialog} from 'naive-ui';
 import type {IReference} from '@/domain';
 import {EReferenceType} from '@/domain';
 import Icon from '@/ui/components/Icon.vue';
-import {getGraphColor, getGraphShadeColor} from './graphColors';
+import {getGraphColor, getGraphShadeColor, SHADE_MIX} from './graphColors';
+import {parseColor, mixWithBlack, readableInk} from '@/domain/services/contrast';
 import {splitRefName} from './refName';
 import type {ICommit} from '@/domain';
 import {useBranches} from '@/composables/useBranches';
@@ -278,6 +279,15 @@ const mergedRefs = computed((): IMergedRef[] => {
 // checked-out branch keeps the full lane colour as its highlight.
 const shadeColor = computed(() => getGraphShadeColor(props.commit.level ?? 0));
 const activeColor = computed(() => getGraphColor(props.commit.level ?? 0));
+
+// Chips are tinted with the lane colour, which a theme may make light enough that the default
+// white text disappears. Pick the ink (near-black or white) with the higher WCAG contrast against
+// each chip's actual background: the full lane colour for the checked-out chip, the darker shade
+// (lane mixed with black, matching getGraphShadeColor's color-mix) for the rest. Null when the
+// theme colour is not a plain hex/rgb we can read, so the CSS fallback keeps the old behaviour.
+const laneRgb = computed(() => parseColor(getGraphColor(props.commit.level ?? 0)));
+const activeInk = computed(() => (laneRgb.value ? readableInk(laneRgb.value) : undefined));
+const shadeInk = computed(() => (laneRgb.value ? readableInk(mixWithBlack(laneRgb.value, SHADE_MIX)) : undefined));
 
 const sortedRefs = computed((): IMergedRef[] => {
 	const all = mergedRefs.value;
@@ -504,12 +514,10 @@ function getTitle(ref: IMergedRef): string {
 		cursor: grabbing;
 	}
 
+	// Fallback ink when the theme's lane colour could not be parsed; a readable ink is otherwise
+	// set inline (activeInk) and wins. Icons follow it via `fill: currentColor` below.
 	&--active {
 		color: $text-white;
-
-		svg {
-			fill: $text-white;
-		}
 	}
 
 	&--overflow {
@@ -531,6 +539,8 @@ function getTitle(ref: IMergedRef): string {
 	svg {
 		width: 15px;
 		height: 15px;
+		// Follow the chip's ink (set inline for contrast), so icons stay legible on light chips too.
+		fill: currentColor;
 	}
 }
 

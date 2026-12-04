@@ -35,7 +35,7 @@ export function getGraphColor(level: number): string {
 }
 
 /** Share of the lane colour in its darker shade; the rest is black. */
-const SHADE_MIX = 60;
+export const SHADE_MIX = 60;
 
 /**
  * Darker shade of a lane colour: the border of the commit nodes, the horizontal line to the

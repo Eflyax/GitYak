@@ -1126,24 +1126,55 @@ watch(blameEditorOptions, options => blameEditor?.updateOptions(options));
 
 	&__editor :deep(.file-diff__hunk-btn) {
 		white-space: nowrap;
-		padding: 0 8px;
+		padding: 0 10px;
 		border: 1px solid $border;
 		border-radius: 3px;
 		background-color: $bg-panel;
 		color: $text-secondary;
-		font-size: 10px;
+		font-size: 11px;
+		font-weight: 600;
 		line-height: 16px;
 		cursor: pointer;
+		transition: background-color 0.1s, border-color 0.1s, color 0.1s;
 	}
 
-	&__editor :deep(.file-diff__hunk-btn:hover) {
-		color: $text-primary;
-		border-color: $text-secondary;
+	// Stage = add the change to the index: green, so the action reads as additive at a glance.
+	&__editor :deep(.file-diff__hunk-btn--stage) {
+		color: $color-success;
+		border-color: var(--btn-success-border);
+		background-color: var(--btn-success-bg);
+	}
+
+	&__editor :deep(.file-diff__hunk-btn--stage:hover) {
+		color: #fff;
+		border-color: var(--btn-success-border);
+		background-color: var(--btn-success-hover);
+	}
+
+	// Discard = destructively drop the change: red, matching the danger of the confirm dialog.
+	&__editor :deep(.file-diff__hunk-btn--discard) {
+		color: $color-danger;
+		border-color: var(--btn-danger-border);
+		background-color: var(--btn-danger-bg);
 	}
 
 	&__editor :deep(.file-diff__hunk-btn--discard:hover) {
-		color: $color-danger;
-		border-color: $color-danger;
+		color: #fff;
+		border-color: var(--btn-danger-border);
+		background-color: var(--btn-danger-hover);
+	}
+
+	// Unstage = remove from the index (non-destructive): neutral blue, distinct from stage/discard.
+	&__editor :deep(.file-diff__hunk-btn--unstage) {
+		color: $text-primary;
+		border-color: var(--btn-primary-border);
+		background-color: var(--btn-primary-bg);
+	}
+
+	&__editor :deep(.file-diff__hunk-btn--unstage:hover) {
+		color: #fff;
+		border-color: var(--btn-primary-border);
+		background-color: var(--btn-primary-hover);
 	}
 }
 </style>
