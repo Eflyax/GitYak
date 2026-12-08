@@ -8,10 +8,12 @@ export const PAGE_SIZE_MAX = 5000;
 
 const DEFAULT_PAGE_SIZE = 500;
 const DEFAULT_MAX_COMMITS = 10000;
+const DEFAULT_SHOW_DESCRIPTION = true;
 
 export interface IHistorySettings {
 	pageSize?: number;
 	maxCommits?: number;
+	showDescription?: boolean;
 }
 
 export interface IUseHistorySettings {
@@ -19,6 +21,8 @@ export interface IUseHistorySettings {
 	pageSize: Ref<number>;
 	/** Upper bound on the commits the history ever holds; 0 means no limit. */
 	maxCommits: Ref<number>;
+	/** Show each commit's body (description) next to its subject in the history rows. */
+	showDescription: Ref<boolean>;
 }
 
 function read(): IHistorySettings {
@@ -60,9 +64,10 @@ export function clampMaxCommits(value: number | undefined): number {
 const stored = read();
 const pageSize = ref(clampPageSize(stored.pageSize));
 const maxCommits = ref(clampMaxCommits(stored.maxCommits));
+const showDescription = ref(stored.showDescription ?? DEFAULT_SHOW_DESCRIPTION);
 
-watch([pageSize, maxCommits], ([size, max]) => {
-	write({pageSize: size, maxCommits: max});
+watch([pageSize, maxCommits, showDescription], ([size, max, showDesc]) => {
+	write({pageSize: size, maxCommits: max, showDescription: showDesc});
 });
 
-export const useHistorySettings: () => IUseHistorySettings = () => ({pageSize, maxCommits});
+export const useHistorySettings: () => IUseHistorySettings = () => ({pageSize, maxCommits, showDescription});

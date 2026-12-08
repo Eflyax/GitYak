@@ -37,10 +37,13 @@
 						:R="workingTreeStats.R"
 					/>
 				</template>
-				<span
-					v-else
-					class="commit-row__message"
-				>{{ commit.subject }}</span>
+				<template v-else>
+					<span class="commit-row__message">{{ commit.subject }}</span>
+					<span
+						v-if="description"
+						class="commit-row__description"
+					>{{ description }}</span>
+				</template>
 			</div>
 
 			<!-- Meta -->
@@ -62,6 +65,7 @@
 </template>
 
 <script setup lang="ts">
+import {computed} from 'vue';
 import type {ICommit} from '@/domain';
 import {getGraphColor} from './graphColors';
 import CommitFileStats from '@/ui/components/CommitFileStats.vue';
@@ -69,15 +73,25 @@ import Icon from '@/ui/components/Icon.vue';
 import {useWorkingTree} from '@/composables/useWorkingTree';
 import {useBranches} from '@/composables/useBranches';
 import {useDateFormat} from '@/composables/useDateFormat';
+import {useHistorySettings} from '@/composables/useHistorySettings';
 
 const ROW_HEIGHT = 28;
 
-defineProps<{
+const props = defineProps<{
 	commit: ICommit
 	isSelected?: boolean
 	/** Width of the refs + graph columns; the message block starts after them. */
 	offset: number
 }>();
+
+const {showDescription} = useHistorySettings();
+
+// The commit body (everything after the subject line) flattened onto one line: newlines and
+// runs of whitespace collapse to single spaces so it sits next to the subject in the row.
+// Only shown when the History setting is enabled.
+const description = computed(() =>
+	showDescription.value ? (props.commit.body?.replace(/\s+/g, ' ').trim() ?? '') : '',
+);
 
 const emit = defineEmits<{
 	select: [event: MouseEvent]
@@ -126,8 +140,22 @@ const {formatDate} = useDateFormat();
 	}
 
 	&__message {
+		flex: 0 1 auto;
+		min-width: 0;
 		font-size: 12.5px;
 		color: $text-default;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	// The commit description, trailing the subject in a dimmer colour so the two read as
+	// distinct. It yields space first (and ellipsises) when the row gets tight.
+	&__description {
+		flex: 1 1 auto;
+		min-width: 0;
+		font-size: 12.5px;
+		color: $text-muted;
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;

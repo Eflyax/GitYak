@@ -163,6 +163,10 @@ export default defineComponent({
 			return historySettings.maxCommits.value;
 		},
 
+		historyShowDescription(): boolean {
+			return historySettings.showDescription.value;
+		},
+
 		dateFormat(): TDateFormat {
 			return dateFormat.value;
 		},
@@ -324,6 +328,10 @@ export default defineComponent({
 
 		onMaxCommitsInput(value: number | null): void {
 			historySettings.maxCommits.value = clampMaxCommits(value ?? 0);
+		},
+
+		onShowDescriptionInput(value: boolean): void {
+			historySettings.showDescription.value = value;
 		},
 
 		async refreshProxyJump(): Promise<void> {

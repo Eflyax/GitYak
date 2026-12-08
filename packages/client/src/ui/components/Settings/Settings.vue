@@ -200,6 +200,20 @@
 						The history stops loading older commits past this count. 0 means no limit.
 					</p>
 				</div>
+				<div class="settings__row">
+					<div class="settings__toggle">
+						<n-switch
+							test-id="settings-history-show-description-switch"
+							:value="historyShowDescription"
+							@update:value="onShowDescriptionInput"
+						/>
+						<span class="settings__label">Show commit description</span>
+					</div>
+					<p class="settings__hint">
+						The commit body (everything below the subject line) shown next to the subject
+						in each history row, flattened onto one line in a dimmer colour.
+					</p>
+				</div>
 			</section>
 
 			<section
