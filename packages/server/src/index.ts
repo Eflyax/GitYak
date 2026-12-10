@@ -9,6 +9,7 @@ import * as ReadBlob from './commands/ReadBlob';
 import * as WriteFile from './commands/WriteFile';
 import * as BrowseFiles from './commands/BrowseFiles';
 import * as SshAgentInit from './commands/SshAgentInit';
+import * as Pty from './commands/Pty';
 import * as WatchRepo from './commands/WatchRepo';
 
 const PORT = Number(process.env.PORT ?? 3_000);
@@ -132,6 +133,22 @@ serve({
 						WatchRepo.unwatch(ws, data);
 						break;
 
+					case ENetworkCommand.PtySpawn:
+						Pty.spawn(ws, data);
+						break;
+
+					case ENetworkCommand.PtyWrite:
+						Pty.write(ws, data);
+						break;
+
+					case ENetworkCommand.PtyResize:
+						Pty.resize(ws, data);
+						break;
+
+					case ENetworkCommand.PtyKill:
+						Pty.kill(ws, data);
+						break;
+
 					default:
 						ws.send(JSON.stringify({
 							requestId: data.requestId,
@@ -157,6 +174,7 @@ serve({
 			clearTimeout(authTimers.get(ws));
 			SshAgentInit.destroyAgent(ws);
 			WatchRepo.stop(ws);
+			Pty.stop(ws);
 		},
 	},
 });

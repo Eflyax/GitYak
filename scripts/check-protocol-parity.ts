@@ -20,11 +20,6 @@ const RUST_EXEMPT = [
 // (SshTunnelClient.ts), so the local Bun server never receives it.
 const BUN_EXEMPT = [
 	ENetworkCommand.Heartbeat,
-	// PTY: implemented in Task N of docs/superpowers/plans/2026-12-10-terminal.md
-	ENetworkCommand.PtySpawn,
-	ENetworkCommand.PtyWrite,
-	ENetworkCommand.PtyResize,
-	ENetworkCommand.PtyKill,
 ];
 
 // TauriLocalClient is the THIRD implementation of ITransportClient: the desktop app talks to

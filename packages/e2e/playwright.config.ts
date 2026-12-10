@@ -35,7 +35,7 @@ export default defineConfig({
 			reuseExistingServer: !process.env.CI,
 			timeout: 30_000,
 			cwd: '../..',
-			env: {GITYAK_ALLOWED_ORIGINS: ALLOWED_ORIGINS},
+			env: {GITYAK_ALLOWED_ORIGINS: ALLOWED_ORIGINS, GITYAK_TERMINAL: '1'},
 		},
 		// A second backend that treats every repository as owned by someone else, so the
 		// dubious-ownership refusal can be exercised for real without changing file ownership.
