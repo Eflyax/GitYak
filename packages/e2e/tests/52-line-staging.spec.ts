@@ -28,7 +28,10 @@ test('stage and unstage single lines from the gutter', async ({page, repo, openR
 	expect(repo.run('diff --cached')).not.toContain('line 7 CHANGED');
 	expect(repo.run('diff')).toContain('line 7 CHANGED');
 
-	// Stage the removed line "-line 3" from the left editor.
+	// Stage the removed line "-line 3" from the left editor. Wait for the refreshed diff first:
+	// the added line 3 is staged now, so its glyph is gone (4 glyphs -> 3).
+	await expect(page.locator(glyph('modified', 3))).toHaveCount(0, {timeout: 10_000});
+	await expect(page.locator('.file-diff__line-glyph')).toHaveCount(3, {timeout: 10_000});
 	await expect(page.locator(glyph('original', 3))).toBeVisible({timeout: 10_000});
 	await page.locator(glyph('original', 3)).click();
 	await expect.poll(() => repo.run('diff --cached'), {timeout: 10_000}).toContain('-line 3\n');
@@ -38,6 +41,8 @@ test('stage and unstage single lines from the gutter', async ({page, repo, openR
 	// Unstage the added line from the Staged view.
 	await byTestId(page, 'staged-file').first().click();
 	const stagedLine = repo.run('show :0:file.txt').split('\n').indexOf('line 3 CHANGED') + 1;
+	// Staged diff is "-line 3 / +line 3 CHANGED": exactly two unstage glyphs once loaded.
+	await expect(page.locator('.file-diff__line-glyph--unstage')).toHaveCount(2, {timeout: 10_000});
 	await expect(page.locator(glyph('modified', stagedLine))).toBeVisible({timeout: 10_000});
 	await page.locator(glyph('modified', stagedLine)).click();
 	await expect.poll(() => repo.run('diff --cached'), {timeout: 10_000}).not.toContain('+line 3 CHANGED');
