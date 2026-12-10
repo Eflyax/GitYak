@@ -3,11 +3,13 @@ import {useProject} from './useProject';
 import {useCommits} from './useCommits';
 import {useBranches} from './useBranches';
 import {useWorkingTree} from './useWorkingTree';
+import {isRepoChangedEvent} from '@git-yak/protocol';
 import {ENetworkCommand} from '@/domain';
 
 const REFRESH_DEBOUNCE_MS = 250;
 
 let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+let unsubscribers: Array<() => void> = [];
 
 export function useRepoWatch() {
 	const
@@ -33,16 +35,24 @@ export function useRepoWatch() {
 		}
 
 		// Registered on every start, not once per session: connect() installs a NEW transport
-		// client for each project, and a callback registered on the previous one would never
-		// fire again. The slot is a single idempotent overwrite, so re-registering is free.
-		onEvent(scheduleRefresh);
+		// client for each project, and a listener registered on the previous one would never
+		// fire again. Listeners accumulate, so drop the previous pair first or each restart
+		// (and every reconnect, which calls start()) would add another refresh per event.
+		unsubscribe();
 
-		// Re-issue the watch once the transport reconnects - the server-side watcher
-		// state is gone with the old socket, so a fresh watchRepo call is needed or
-		// live refresh silently stops working after a drop.
-		onReconnect(() => {
-			void start();
-		});
+		unsubscribers = [
+			onEvent(event => {
+				if (isRepoChangedEvent(event)) {
+					scheduleRefresh();
+				}
+			}),
+			// Re-issue the watch once the transport reconnects - the server-side watcher
+			// state is gone with the old socket, so a fresh watchRepo call is needed or
+			// live refresh silently stops working after a drop.
+			onReconnect(() => {
+				void start();
+			}),
+		];
 
 		try {
 			await call(ENetworkCommand.WatchRepo, {repo_path: currentProject.value.path});
@@ -53,7 +63,13 @@ export function useRepoWatch() {
 		}
 	}
 
+	function unsubscribe(): void {
+		unsubscribers.forEach(off => off());
+		unsubscribers = [];
+	}
+
 	function stop(): void {
+		unsubscribe();
 		clearTimeout(refreshTimer);
 	}
 

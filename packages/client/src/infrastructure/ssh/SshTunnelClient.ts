@@ -31,8 +31,11 @@ export class SshTunnelClient implements ITransportClient {
 	private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 	private dead = false;
 	private consecutiveHeartbeatFailures = 0;
-	private eventCallback?: (event: IWsEvent) => void;
-	private reconnectCallback?: () => void;
+	// Owned here, not by the inner client: connect() builds a fresh WebSocketClient, and each one
+	// gets a single fan-out subscription into these sets, so listeners survive reconnects and
+	// nothing accumulates on the inner clients.
+	private readonly eventListeners = new Set<(event: IWsEvent) => void>();
+	private readonly reconnectListeners = new Set<() => void>();
 	onDead?: () => void;
 	private readonly log = useActivityLog().addLog;
 	// The provisioning step reached, while connect() runs.
@@ -103,12 +106,16 @@ export class SshTunnelClient implements ITransportClient {
 			await this.createTunnel(remotePort);
 
 			this.wsClient = new WebSocketClient(`ws://127.0.0.1:${this.localPort}`, this.serverToken, {reportStatus: this.reportStatus});
-			if (this.eventCallback) {
-				this.wsClient.onEvent(this.eventCallback);
-			}
-			if (this.reconnectCallback) {
-				this.wsClient.onReconnect(this.reconnectCallback);
-			}
+			this.wsClient.onEvent(event => {
+				for (const listener of [...this.eventListeners]) {
+					listener(event);
+				}
+			});
+			this.wsClient.onReconnect(() => {
+				for (const listener of [...this.reconnectListeners]) {
+					listener();
+				}
+			});
 
 			// createTunnel() only waits a fixed moment after `ssh -L` is spawned, which does not
 			// prove the forward is listening. Returning here before the socket is really open
@@ -401,14 +408,20 @@ export class SshTunnelClient implements ITransportClient {
 		return this.wsClient.call(command, payload);
 	}
 
-	onEvent(callback: (event: IWsEvent) => void): void {
-		this.eventCallback = callback;
-		this.wsClient?.onEvent(callback);
+	onEvent(callback: (event: IWsEvent) => void): () => void {
+		this.eventListeners.add(callback);
+
+		return () => {
+			this.eventListeners.delete(callback);
+		};
 	}
 
-	onReconnect(callback: () => void): void {
-		this.reconnectCallback = callback;
-		this.wsClient?.onReconnect(callback);
+	onReconnect(callback: () => void): () => void {
+		this.reconnectListeners.add(callback);
+
+		return () => {
+			this.reconnectListeners.delete(callback);
+		};
 	}
 
 	close(): void {

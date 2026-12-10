@@ -319,3 +319,84 @@ describe('WebSocketClient without status reporting', () => {
 		vi.useRealTimers();
 	});
 });
+
+describe('WebSocketClient events', () => {
+	const ptyData = {type: 'event', event: 'ptyData', ptyId: 'p1', data: 'hi'};
+
+	function push(frame: unknown): void {
+		socket.onmessage?.({data: JSON.stringify(frame)});
+	}
+
+	it('delivers every event frame to every listener', () => {
+		const client = new WebSocketClient('ws://x');
+		const a = vi.fn();
+		const b = vi.fn();
+
+		client.onEvent(a);
+		client.onEvent(b);
+		socket.onopen?.();
+		push(ptyData);
+
+		expect(a).toHaveBeenCalledWith(ptyData);
+		expect(b).toHaveBeenCalledWith(ptyData);
+	});
+
+	it('stops delivering to a listener that unsubscribed', () => {
+		const client = new WebSocketClient('ws://x');
+		const a = vi.fn();
+		const b = vi.fn();
+		const offA = client.onEvent(a);
+
+		client.onEvent(b);
+		socket.onopen?.();
+		offA();
+		push(ptyData);
+
+		expect(a).not.toHaveBeenCalled();
+		expect(b).toHaveBeenCalledTimes(1);
+	});
+
+	it('still resolves a pending call when event frames arrive around its response', async () => {
+		const client = new WebSocketClient('ws://x');
+		const listener = vi.fn();
+
+		client.onEvent(listener);
+		socket.onopen?.();
+
+		const result = client.call(ENetworkCommand.GitCall, {args: ['status']});
+		const {requestId} = JSON.parse(socket.sent[0]!) as {requestId: string};
+
+		push({type: 'event', event: 'repoChanged', paths: ['/r']});
+		push({requestId, status: 'success', data: 'ok'});
+
+		await expect(result).resolves.toBe('ok');
+		expect(listener).toHaveBeenCalledTimes(1);
+	});
+
+	it('calls every reconnect listener after the second connection authenticates', () => {
+		vi.useFakeTimers();
+
+		try {
+			const client = new WebSocketClient('ws://x', 'secret');
+			const a = vi.fn();
+			const b = vi.fn();
+
+			client.onReconnect(a);
+			client.onReconnect(b);
+			socket.onopen?.();
+			accept();
+			expect(a).not.toHaveBeenCalled();
+
+			socket.onclose?.();
+			vi.runOnlyPendingTimers();
+			socket.onopen?.();
+			accept();
+
+			expect(a).toHaveBeenCalledTimes(1);
+			expect(b).toHaveBeenCalledTimes(1);
+		}
+		finally {
+			vi.useRealTimers();
+		}
+	});
+});

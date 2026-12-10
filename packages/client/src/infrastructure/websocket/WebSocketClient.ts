@@ -1,5 +1,5 @@
 import type {ENetworkCommand, IWsEvent} from '@git-yak/protocol';
-import {isErrorResponse, isSuccessResponse, isRepoChangedEvent} from '@git-yak/protocol';
+import {isErrorResponse, isSuccessResponse, isWsEvent} from '@git-yak/protocol';
 import type {ITransportClient} from '../ITransportClient';
 import {nextBackoffDelay} from '../backoff';
 import {connectionStatusSink} from '@/composables/useConnectionStatus';
@@ -32,8 +32,9 @@ export class WebSocketClient implements ITransportClient {
 	private readonly queue: string[] = [];
 	private connected = false;
 	private authFailed = false;
-	private eventCallback?: (event: IWsEvent) => void;
-	private reconnectCallback?: () => void;
+	// Sets, not single slots: the repo watcher and the terminal both listen on one connection.
+	private readonly eventListeners = new Set<(event: IWsEvent) => void>();
+	private readonly reconnectListeners = new Set<() => void>();
 	private attempt = 0;
 	private closedByUser = false;
 	private reconnectTimer?: ReturnType<typeof setTimeout>;
@@ -84,7 +85,7 @@ export class WebSocketClient implements ITransportClient {
 
 				if (wasReconnect) {
 					this.cs.setReconnecting(false);
-					this.reconnectCallback?.();
+					this.notifyReconnect();
 				}
 
 				return;
@@ -117,7 +118,7 @@ export class WebSocketClient implements ITransportClient {
 
 					if (wasReconnect) {
 						this.cs.setReconnecting(false);
-						this.reconnectCallback?.();
+						this.notifyReconnect();
 					}
 
 					return;
@@ -136,8 +137,10 @@ export class WebSocketClient implements ITransportClient {
 				return;
 			}
 
-			if (isRepoChangedEvent(data)) {
-				this.eventCallback?.(data);
+			if (isWsEvent(data)) {
+				for (const listener of [...this.eventListeners]) {
+					listener(data);
+				}
 
 				return;
 			}
@@ -294,12 +297,26 @@ export class WebSocketClient implements ITransportClient {
 		});
 	}
 
-	onEvent(callback: (event: IWsEvent) => void): void {
-		this.eventCallback = callback;
+	private notifyReconnect(): void {
+		for (const listener of [...this.reconnectListeners]) {
+			listener();
+		}
 	}
 
-	onReconnect(callback: () => void): void {
-		this.reconnectCallback = callback;
+	onEvent(callback: (event: IWsEvent) => void): () => void {
+		this.eventListeners.add(callback);
+
+		return () => {
+			this.eventListeners.delete(callback);
+		};
+	}
+
+	onReconnect(callback: () => void): () => void {
+		this.reconnectListeners.add(callback);
+
+		return () => {
+			this.reconnectListeners.delete(callback);
+		};
 	}
 
 	isOpen(): boolean {

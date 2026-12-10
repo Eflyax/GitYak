@@ -103,12 +103,13 @@ export function useWebSocket() {
 		return client.value.call(command, payload);
 	}
 
-	function onEvent(callback: (event: IWsEvent) => void): void {
-		client.value?.onEvent?.(callback);
+	/** Returns an unsubscribe; a no-op when there is no client or it has no event channel. */
+	function onEvent(callback: (event: IWsEvent) => void): () => void {
+		return client.value?.onEvent?.(callback) ?? (() => {});
 	}
 
-	function onReconnect(callback: () => void): void {
-		client.value?.onReconnect?.(callback);
+	function onReconnect(callback: () => void): () => void {
+		return client.value?.onReconnect?.(callback) ?? (() => {});
 	}
 
 	return {
