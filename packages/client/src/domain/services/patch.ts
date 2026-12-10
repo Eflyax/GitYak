@@ -178,3 +178,58 @@ export function buildLinePatch(
 
 	return [...patch.header, header, ...lines, ''].join('\n');
 }
+
+export interface ILineTarget {
+	/** Index into `hunk.lines`. */
+	index: number
+	/** `original` for a removed line (left editor), `modified` for an added one (right editor). */
+	side: 'original' | 'modified'
+	/** 1-based line number in the editor of that side. */
+	line: number
+}
+
+/**
+ * Finds where each `+`/`-` line of a hunk sits in the diff editors, so a line can be picked by
+ * its editor line number. Context lines advance both sides, a removal only the old one, an
+ * addition only the new one, and `\ No newline` markers neither.
+ *
+ * Only lines that can be staged on their own are listed - those for which `buildLinePatch`
+ * yields a patch. A new or deleted file (`/dev/null` on either side) has nothing to pick
+ * from: its hunk is all-or-nothing, so no targets are returned.
+ */
+export function lineTargets(patch: IFilePatch, hunk: IHunk, direction: TLineDirection): Array<ILineTarget> {
+	if (patch.header.some(line => line === '--- /dev/null' || line === '+++ /dev/null')) {
+		return [];
+	}
+
+	const targets: Array<ILineTarget> = [];
+
+	let
+		oldLine = hunk.oldStart,
+		newLine = hunk.newStart;
+
+	hunk.lines.forEach((line, index) => {
+		const kind = line[0];
+
+		if (kind === ' ') {
+			oldLine++;
+			newLine++;
+
+			return;
+		}
+
+		if (kind !== '-' && kind !== '+') {
+			return;
+		}
+
+		const
+			side = kind === '-' ? 'original' : 'modified',
+			editorLine = kind === '-' ? oldLine++ : newLine++;
+
+		if (buildLinePatch(patch, hunk, new Set([index]), direction) !== null) {
+			targets.push({index, side, line: editorLine});
+		}
+	});
+
+	return targets;
+}

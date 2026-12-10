@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import {parseFilePatch, buildPatch, buildLinePatch} from './patch';
+import {parseFilePatch, buildPatch, buildLinePatch, lineTargets} from './patch';
 
 const SINGLE_HUNK = `diff --git a/file.txt b/file.txt
 index 83db48f..bf269f4 100644
@@ -207,6 +207,11 @@ const MULTI = `diff --git a/f b/f
  d
 `;
 
+const
+	PLAIN_HEAD = 'diff --git a/f b/f\n--- a/f\n+++ b/f\n',
+	// "a\nb" (no trailing newline) becomes "a\nb\nc\n"
+	EOF_PATCH = `${PLAIN_HEAD}@@ -1,2 +1,3 @@\n a\n-b\n\\ No newline at end of file\n+b\n+c\n`;
+
 describe('buildLinePatch', () => {
 	const
 		patch = parseFilePatch(MULTI)!,
@@ -259,10 +264,8 @@ describe('buildLinePatch', () => {
 	});
 
 	describe('no-newline marker', () => {
-		// "a\nb" (no trailing newline) becomes "a\nb\nc\n"
 		const
-			eof = parseFilePatch(
-				`${head}@@ -1,2 +1,3 @@\n a\n-b\n\\ No newline at end of file\n+b\n+c\n`)!,
+			eof = parseFilePatch(EOF_PATCH)!,
 			eofHunk = eof.hunks[0]!;
 
 		it('a kept removed line carries its marker', () => {
@@ -281,5 +284,50 @@ describe('buildLinePatch', () => {
 			expect(buildLinePatch(added, added.hunks[0]!, new Set([1]), 'forward')).toBe(
 				`${head}@@ -1,1 +1,2 @@\n a\n+b\n\\ No newline at end of file\n`);
 		});
+	});
+});
+
+describe('lineTargets', () => {
+	it('maps removed lines to the original side and added lines to the modified side', () => {
+		const patch = parseFilePatch(MULTI)!;
+
+		expect(lineTargets(patch, patch.hunks[0]!, 'forward')).toEqual([
+			{index: 1, side: 'original', line: 2},
+			{index: 2, side: 'modified', line: 2},
+			{index: 3, side: 'original', line: 3},
+			{index: 4, side: 'modified', line: 3},
+		]);
+	});
+
+	it('starts counting at the hunk start lines', () => {
+		const patch = parseFilePatch(
+			`${PLAIN_HEAD}@@ -20,3 +21,3 @@\n line20\n-line21\n+line21 changed\n line22\n`)!;
+
+		expect(lineTargets(patch, patch.hunks[0]!, 'forward')).toEqual([
+			{index: 1, side: 'original', line: 21},
+			{index: 2, side: 'modified', line: 22},
+		]);
+	});
+
+	it('skips lines whose single-line patch is unsafe', () => {
+		const eof = parseFilePatch(EOF_PATCH)!;
+
+		expect(lineTargets(eof, eof.hunks[0]!, 'forward')).toEqual([
+			{index: 1, side: 'original', line: 2},
+		]);
+	});
+
+	it('returns nothing for a new file', () => {
+		const added = parseFilePatch(
+			'diff --git a/f b/f\nnew file mode 100644\n--- /dev/null\n+++ b/f\n@@ -0,0 +1,2 @@\n+a\n+b\n')!;
+
+		expect(lineTargets(added, added.hunks[0]!, 'forward')).toEqual([]);
+	});
+
+	it('returns nothing for a deleted file', () => {
+		const removed = parseFilePatch(
+			'diff --git a/f b/f\ndeleted file mode 100644\n--- a/f\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-a\n-b\n')!;
+
+		expect(lineTargets(removed, removed.hunks[0]!, 'forward')).toEqual([]);
 	});
 });
