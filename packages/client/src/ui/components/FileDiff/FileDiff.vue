@@ -319,6 +319,7 @@ import type {IImageSide} from '@/composables/useFileDiff';
 import {formatBytes, isRasterImagePath, isSvgPath, svgDataUrl} from '@/domain/services/imagePreview';
 import ConfirmDialog from '../ConfirmDialog.vue';
 import {useNotify} from '@/composables/useNotify';
+import {lineTargets} from '@/domain/services/patch';
 import type {IHunk} from '@/domain/services/patch';
 import type {IFileHistoryEntry} from '@/domain/services/fileHistory';
 import {EFileArea, EFileStatus} from '@/domain';
@@ -348,7 +349,21 @@ const {activePath} = useGit();
 const {loadStatus} = useWorkingTree();
 const {stageFile} = useStagingActions();
 const {formatDate} = useDateFormat();
-const {original, modified, originalImage, modifiedImage, loadCount, patch, hunkActions, applyHunk, loadDiff, activeFile, activeRevisions} = useFileDiff();
+const {
+	original,
+	modified,
+	originalImage,
+	modifiedImage,
+	loadCount,
+	patch,
+	hunkActions,
+	lineDirection,
+	applyHunk,
+	applyLine,
+	loadDiff,
+	activeFile,
+	activeRevisions,
+} = useFileDiff();
 const {
 	entries: historyEntries,
 	loading: historyLoading,
@@ -530,14 +545,19 @@ function hasUnsavedEdits(): boolean {
 	return value !== undefined && value !== modified.value;
 }
 
-async function runHunkAction(hunk: IHunk, mode: 'stage' | 'unstage' | 'discard'): Promise<void> {
+/**
+ * Runs a hunk or line action: refuses over unsaved edits, refreshes the file list afterwards
+ * and closes the viewer once the file has no changes left in its area. `apply` resolves to
+ * false in that last case.
+ */
+async function runApply(apply: () => Promise<boolean>, failure: string): Promise<void> {
 	if (hasUnsavedEdits()) {
 		notify.warning('Save or revert your edits first');
 		return;
 	}
 
 	try {
-		const hasChangesLeft = await applyHunk(hunk, mode);
+		const hasChangesLeft = await apply();
 
 		await loadStatus();
 
@@ -546,9 +566,17 @@ async function runHunkAction(hunk: IHunk, mode: 'stage' | 'unstage' | 'discard')
 		}
 	}
 	catch (err: unknown) {
-		notify.error(err instanceof Error ? err.message : 'Could not apply the hunk');
+		notify.error(err instanceof Error ? err.message : failure);
 		await loadStatus();
 	}
+}
+
+function runHunkAction(hunk: IHunk, mode: 'stage' | 'unstage' | 'discard'): Promise<void> {
+	return runApply(() => applyHunk(hunk, mode), 'Could not apply the hunk');
+}
+
+function runLineAction(hunk: IHunk, index: number): Promise<void> {
+	return runApply(() => applyLine(hunk, index), 'Could not stage the line');
 }
 
 function requestHunkAction(hunk: IHunk, mode: 'stage' | 'unstage' | 'discard'): void {
@@ -637,7 +665,66 @@ function renderHunkWidgets(): void {
 	});
 }
 
-watch([patch, hunkActions], renderHunkWidgets);
+// ── Per-line actions ─────────────────────────────────────────────────────────
+// A glyph in the gutter of every changed line that can be staged (or unstaged) on its own:
+// removed lines in the original editor, added ones in the modified editor. Side by side only -
+// the inline view has no gutter of its own for the removed lines.
+
+let lineGlyphs: {original: editor.IEditorDecorationsCollection; modified: editor.IEditorDecorationsCollection} | null = null;
+
+/** Editor line number -> the hunk line it stands for, per side; filled by renderLineGlyphs. */
+const lineTargetMap: Record<'original' | 'modified', Map<number, {hunk: IHunk; index: number}>> = {
+	original: new Map(),
+	modified: new Map(),
+};
+
+function clearLineGlyphs(): void {
+	lineGlyphs?.original.clear();
+	lineGlyphs?.modified.clear();
+	lineGlyphs = null;
+	lineTargetMap.original.clear();
+	lineTargetMap.modified.clear();
+}
+
+function renderLineGlyphs(): void {
+	clearLineGlyphs();
+
+	const direction = lineDirection.value;
+
+	if (!diffEditor || !monaco || !patch.value || direction === null || diffView.value !== 'fileDiff') {
+		return;
+	}
+
+	const
+		mode = direction === 'reverse' ? 'unstage' : 'stage',
+		decorations: Record<'original' | 'modified', Array<editor.IModelDeltaDecoration>> = {original: [], modified: []};
+
+	for (const hunk of patch.value.hunks) {
+		for (const {index, side, line} of lineTargets(patch.value, hunk, direction)) {
+			lineTargetMap[side].set(line, {hunk, index});
+			decorations[side].push({
+				range: new monaco.Range(line, 1, line, 1),
+				options: {
+					glyphMarginClassName: `file-diff__line-glyph file-diff__line-glyph--${mode} file-diff__line-glyph--line-${line}`,
+					glyphMarginHoverMessage: {value: mode === 'stage' ? 'Stage this line' : 'Unstage this line'},
+				},
+			});
+		}
+	}
+
+	lineGlyphs = {
+		original: diffEditor.getOriginalEditor().createDecorationsCollection(decorations.original),
+		modified: diffEditor.getModifiedEditor().createDecorationsCollection(decorations.modified),
+	};
+}
+
+// Post flush: the editor component writes the new text into its models in its own watchers,
+// which run after this component's. Replacing a model's text drops its decorations, so glyphs
+// rendered any earlier would vanish from the original side and drift on the modified one.
+watch([patch, hunkActions, diffView], () => {
+	renderHunkWidgets();
+	renderLineGlyphs();
+}, {flush: 'post'});
 
 function handleEditorMount(editorInstance: editor.IStandaloneDiffEditor, monacoInstance: typeof Monaco): void {
 	diffEditor = editorInstance;
@@ -653,6 +740,22 @@ function handleEditorMount(editorInstance: editor.IStandaloneDiffEditor, monacoI
 	// The editor mounts asynchronously - later than the first click, in practice. Whatever
 	// was requested while it was still loading is applied here, or it would never appear.
 	renderHunkWidgets();
+	renderLineGlyphs();
+
+	const sides: Array<['original' | 'modified', editor.ICodeEditor]> = [
+		['original', editorInstance.getOriginalEditor()],
+		['modified', modifiedEditor],
+	];
+
+	for (const [side, ed] of sides) {
+		ed.onMouseDown(event => {
+			if (event.target.type !== monacoInstance.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return;
+
+			const target = lineTargetMap[side].get(event.target.position?.lineNumber ?? 0);
+
+			if (target) void runLineAction(target.hunk, target.index);
+		});
+	}
 
 	const scrollDisposable = editorInstance.onDidUpdateDiff(() => {
 		scrollDisposable.dispose();
@@ -810,6 +913,7 @@ watch(activePath, path => {
 
 onBeforeUnmount(() => {
 	clearHunkWidgets();
+	clearLineGlyphs();
 	clearBlameDecorations();
 	blameEditor = null;
 	clearHistory();
@@ -1175,6 +1279,39 @@ watch(blameEditorOptions, options => blameEditor?.updateOptions(options));
 		color: #fff;
 		border-color: var(--btn-primary-border);
 		background-color: var(--btn-primary-hover);
+	}
+
+	// Per-line glyphs, decorations Monaco renders in the gutter: + stages a line, − unstages it.
+	&__editor :deep(.file-diff__line-glyph) {
+		cursor: pointer;
+		opacity: 0.55;
+
+		&::before {
+			display: block;
+			text-align: center;
+			font-weight: 700;
+			line-height: 20px;
+		}
+
+		&:hover {
+			opacity: 1;
+		}
+	}
+
+	&__editor :deep(.file-diff__line-glyph--stage) {
+		color: $color-success;
+
+		&::before {
+			content: '+';
+		}
+	}
+
+	&__editor :deep(.file-diff__line-glyph--unstage) {
+		color: $text-primary;
+
+		&::before {
+			content: '−';
+		}
 	}
 }
 </style>
