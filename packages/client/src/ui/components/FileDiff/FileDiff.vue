@@ -546,15 +546,28 @@ function hasUnsavedEdits(): boolean {
 }
 
 /**
- * Runs a hunk or line action: refuses over unsaved edits, refreshes the file list afterwards
- * and closes the viewer once the file has no changes left in its area. `apply` resolves to
- * false in that last case.
+ * Set while a hunk or line action runs. Every action builds its patch from the diff on
+ * screen and writes it to the same patch file, so a second click before the diff reloads
+ * would apply a stale patch (a double click staged the same line twice).
+ */
+let applying = false;
+
+/**
+ * Runs a hunk or line action: refuses over unsaved edits and while another action is still
+ * running, refreshes the file list afterwards and closes the viewer once the file has no
+ * changes left in its area. `apply` resolves to false in that last case.
  */
 async function runApply(apply: () => Promise<boolean>, failure: string): Promise<void> {
+	if (applying) {
+		return;
+	}
+
 	if (hasUnsavedEdits()) {
 		notify.warning('Save or revert your edits first');
 		return;
 	}
+
+	applying = true;
 
 	try {
 		const hasChangesLeft = await apply();
@@ -567,7 +580,15 @@ async function runApply(apply: () => Promise<boolean>, failure: string): Promise
 	}
 	catch (err: unknown) {
 		notify.error(err instanceof Error ? err.message : failure);
-		await loadStatus();
+
+		// The diff on screen may be out of date - the reason the apply failed, or a partial
+		// apply. Reload it too, so the glyphs and hunk buttons match the index again.
+		const file = activeFile.value;
+
+		await Promise.allSettled([loadStatus(), file ? loadDiff(file) : Promise.resolve()]);
+	}
+	finally {
+		applying = false;
 	}
 }
 
@@ -576,7 +597,9 @@ function runHunkAction(hunk: IHunk, mode: 'stage' | 'unstage' | 'discard'): Prom
 }
 
 function runLineAction(hunk: IHunk, index: number): Promise<void> {
-	return runApply(() => applyLine(hunk, index), 'Could not stage the line');
+	const failure = lineDirection.value === 'reverse' ? 'Could not unstage the line' : 'Could not stage the line';
+
+	return runApply(() => applyLine(hunk, index), failure);
 }
 
 function requestHunkAction(hunk: IHunk, mode: 'stage' | 'unstage' | 'discard'): void {
@@ -750,6 +773,9 @@ function handleEditorMount(editorInstance: editor.IStandaloneDiffEditor, monacoI
 	for (const [side, ed] of sides) {
 		ed.onMouseDown(event => {
 			if (event.target.type !== monacoInstance.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return;
+			// A plain left click only: no context-menu or middle clicks, and the second press of
+			// a double click must not act again.
+			if (!event.event.leftButton || event.event.detail > 1) return;
 
 			const target = lineTargetMap[side].get(event.target.position?.lineNumber ?? 0);
 
