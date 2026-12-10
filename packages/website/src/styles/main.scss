@@ -572,6 +572,276 @@ pre {
 	}
 }
 
+// ── Compare (/compare/) ──────────────────────────────────────────────────────
+
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+.compare {
+	&__legend {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px 20px;
+		margin: 0 0 20px;
+		font-size: 14px;
+
+		> span {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+		}
+	}
+
+	// Narrow screens scroll the table sideways inside this box. A scroll box also catches the
+	// sticky header, so it is as tall as the window and the header sticks to its top.
+	&__scroll {
+		max-height: calc(100vh - 96px);
+		overflow: auto;
+		border: 1px solid $border;
+		border-radius: $radius;
+		background: $bg-raised;
+	}
+
+	&__table {
+		width: 100%;
+		min-width: 940px;
+		border-collapse: separate;
+		border-spacing: 0;
+		font-size: 14px;
+		line-height: 1.45;
+
+		th,
+		td {
+			padding: 10px 12px;
+			border-bottom: 1px solid $border;
+			text-align: center;
+			vertical-align: top;
+		}
+
+		tbody tr:last-child > * {
+			border-bottom: none;
+		}
+
+		.compare__corner,
+		.compare__feature {
+			text-align: right;
+		}
+
+		thead th {
+			border-bottom-color: $border-strong;
+		}
+
+		.compare__category > th {
+			text-align: left;
+		}
+	}
+
+	// The feature column stays in view while the table scrolls sideways.
+	&__corner,
+	&__feature {
+		position: sticky;
+		left: 0;
+		z-index: 1;
+		background: $bg-raised;
+	}
+
+	// The header stays in view while the page scrolls down the table.
+	&__corner,
+	&__client {
+		position: sticky;
+		top: 0;
+		z-index: 2;
+		background: $bg-raised;
+	}
+
+	&__corner {
+		z-index: 3;
+		border-top-left-radius: $radius;
+	}
+
+	&__client:last-child {
+		border-top-right-radius: $radius;
+	}
+
+	// A cell as wide as the table cannot stick, so its label does.
+	&__category > th > span {
+		position: sticky;
+		left: 12px;
+	}
+
+	&__corner,
+	&__feature {
+		width: 220px;
+		min-width: 180px;
+	}
+
+	&__feature {
+		color: $text;
+		font-weight: 500;
+	}
+
+	&__client {
+		min-width: 120px;
+		color: $text;
+		font-weight: 600;
+
+		a {
+			color: $text;
+		}
+	}
+
+	&__version {
+		display: block;
+		color: $text-muted;
+		font-size: 12px;
+		font-weight: 400;
+	}
+
+	&__category > th {
+		padding-top: 22px;
+		color: $text-muted;
+		font-size: 12px;
+		font-weight: 600;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+	}
+
+	&__col--gityak {
+		background: $accent-soft;
+	}
+
+	thead &__col--gityak {
+		background: mix($accent, $bg-raised, 14%);
+
+		a {
+			color: $accent;
+		}
+	}
+
+	&__cell {
+		color: $text-secondary;
+
+		// Out of the flow, so the note number does not push a centred mark off centre. Text keeps
+		// it in the flow, where it follows the last word.
+		&:not(.compare__cell--text) .compare__ref {
+			position: absolute;
+		}
+	}
+
+	&__mark {
+		font-size: 16px;
+		font-weight: 700;
+
+		&--yes {
+			color: $accent;
+		}
+
+		&--no,
+		&--unknown {
+			color: $text-muted;
+		}
+	}
+
+	&__pill {
+		display: inline-block;
+		padding: 1px 8px;
+		border-radius: 999px;
+		font-size: 12px;
+		font-weight: 600;
+
+		&--partial {
+			background: $bg-code;
+			color: $text-secondary;
+		}
+
+		&--paid,
+		&--planned {
+			background: rgba($warning, 0.14);
+			color: $warning;
+		}
+	}
+
+	&__ref {
+		margin-left: 2px;
+		font-size: 11px;
+		line-height: 0;
+
+		a {
+			color: $text-muted;
+
+			&:hover {
+				color: $accent;
+			}
+		}
+	}
+
+	&__checked {
+		margin: 16px 0 0;
+		font-size: 14px;
+	}
+
+	&__method {
+		max-width: 760px;
+		margin-bottom: 40px;
+	}
+
+	&__notes {
+		padding-left: 28px;
+		color: $text-secondary;
+		font-size: 14px;
+
+		li {
+			margin-bottom: 10px;
+			scroll-margin-top: 96px;
+
+			&:target {
+				color: $text;
+
+				&::marker {
+					color: $accent;
+				}
+			}
+		}
+	}
+}
+
+.benchmark {
+	margin-bottom: 32px;
+
+	&__title {
+		margin: 0 0 12px;
+		font-size: 18px;
+	}
+
+	&__table {
+		min-width: 640px;
+
+		thead th {
+			color: $text-muted;
+			font-weight: 600;
+		}
+
+		th:first-child {
+			text-align: right;
+		}
+
+		th[scope='row'] {
+			color: $text;
+			font-weight: 500;
+		}
+	}
+
+	&__row--gityak > * {
+		background: $accent-soft;
+	}
+}
+
 // ── 404 ──────────────────────────────────────────────────────────────────────
 
 .not-found {
@@ -775,6 +1045,18 @@ pre {
 
 // ── Small screens ────────────────────────────────────────────────────────────
 
+@media (min-width: 1000px) {
+	.compare__scroll {
+		max-height: none;
+		overflow: visible;
+	}
+
+	.compare__corner,
+	.compare__client {
+		top: 64px;
+	}
+}
+
 @media (max-width: 760px) {
 	.nav__links a:not(.button) {
 		display: none;
@@ -803,5 +1085,20 @@ pre {
 
 	.section {
 		padding: 64px 0;
+	}
+
+	.compare__corner,
+	.compare__feature {
+		width: 128px;
+		min-width: 128px;
+		font-size: 13px;
+	}
+
+	.compare__table {
+		min-width: 820px;
+	}
+
+	.benchmark__table {
+		min-width: 560px;
 	}
 }

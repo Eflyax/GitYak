@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="UTF-8">
+	<!-- Google Tag Manager is loaded by src/consent.ts once the visitor allows analytics. -->
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>GitYak compared with GitKraken, Tower, GitHub Desktop, GitComet and Git Extensions</title>
+	<meta name="description" content="Price, platforms and features of GitYak next to GitKraken, Tower, GitHub Desktop, GitComet and Git Extensions, with a source for every claim.">
+	<meta property="og:title" content="GitYak compared with other Git clients">
+	<meta property="og:description" content="Price, platforms and features of six Git GUIs, with a source for every claim.">
+	<meta name="theme-color" content="#0d0c12">
+	<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+	<header class="nav">
+		<div class="container nav__inner">
+			<a class="nav__brand" href="/">
+				<img src="/favicon.svg" alt="" width="32" height="32">
+				<span>GitYak</span>
+			</a>
+			<nav class="nav__links">
+				<a href="/#features">Features</a>
+				<a href="/compare/" aria-current="page">Compare</a>
+				<a href="/changelog.html">Changelog</a>
+				<a href="https://github.com/Eflyax/GitYak" rel="noopener">GitHub</a>
+				<a class="button button--small" href="/#download">Download</a>
+			</nav>
+		</div>
+	</header>
+
+	<main class="compare">
+		<section class="section">
+			<div class="container">
+				<h1 class="section__title">GitYak and other Git clients</h1>
+				<p class="section__lead">
+					Price, platforms and features of GitYak next to GitComet, GitKraken, Tower, GitHub
+					Desktop and Git Extensions. We make GitYak, so every claim about another client links
+					to that vendor's own pages in the notes below the table.
+				</p>
+
+				<p class="compare__legend muted">
+					<span><span class="compare__mark compare__mark--yes" aria-hidden="true">✓</span> yes</span>
+					<span><span class="compare__mark compare__mark--no" aria-hidden="true">—</span> no</span>
+					<span><span class="compare__pill compare__pill--partial">Partial</span> with limits, see the note</span>
+					<span><span class="compare__pill compare__pill--paid">Paid</span> paid plan only</span>
+					<span><span class="compare__pill compare__pill--planned">Planned</span> on GitYak's roadmap</span>
+					<span><span class="compare__mark compare__mark--unknown" aria-hidden="true">?</span> not documented</span>
+				</p>
+
+				<div id="compare-table"></div>
+
+				<p class="compare__checked muted">
+					Checked on <span data-checked-on></span> against the versions in the header.
+					Spotted a mistake or something out of date?
+					<a href="https://github.com/Eflyax/GitYak/issues" rel="noopener">Open an issue</a>.
+				</p>
+			</div>
+		</section>
+
+		<section class="section section--alt">
+			<div class="container container--narrow">
+				<h2 class="section__title">Where GitYak falls short</h2>
+				<div class="release__notes">
+					<p>
+						GitYak covers everyday history, staging, branching and rebasing. Some things the
+						others do, it does not do yet:
+					</p>
+					<ul>
+						<li>No worktrees, submodules or Git LFS.</li>
+						<li>No pull requests or issue trackers. GitYak talks to git, not to GitHub or GitLab.</li>
+						<li>No external diff or merge tool, and no reflog view.</li>
+						<li>Signed commits, staging single lines and a built-in terminal are planned.</li>
+						<li>One repository is open at a time. The Windows build is still beta, and Linux packages are .deb only.</li>
+					</ul>
+					<p>
+						What only GitYak does: it opens repositories on Linux servers over SSH, with nothing
+						to set up on the server by hand, and it can run in a web browser.
+					</p>
+				</div>
+			</div>
+		</section>
+
+		<section class="section" id="performance">
+			<div class="container">
+				<h2 class="section__title">Performance</h2>
+				<p class="section__lead">
+					Measurements are coming soon. This is how they will be taken, so you can repeat them
+					on your own machine and your own repositories.
+				</p>
+
+				<div class="release__notes compare__method">
+					<ul>
+						<li>
+							<strong>Repositories.</strong> A fresh full clone of
+							<a href="https://github.com/git/git" rel="noopener">git/git</a> and of
+							<a href="https://github.com/torvalds/linux" rel="noopener">torvalds/linux</a>,
+							default branch, with <code>git gc</code> run once so every client opens the same files.
+						</li>
+						<li>
+							<strong>Time to open.</strong> The app is started fresh with no other repository
+							open. The time runs from opening the repository until the commit history can be
+							scrolled. The median of three runs.
+						</li>
+						<li>
+							<strong>Memory.</strong> The resident memory of all the app's processes added
+							together, helpers and git included, 60 seconds after the history appears.
+						</li>
+						<li>
+							<strong>CPU when idle.</strong> The average CPU use over those same 60 seconds,
+							with the app left alone.
+						</li>
+						<li>
+							<strong>Machine.</strong> One computer for all clients; its model, system and the
+							date are given with the results. Git Extensions runs only on Windows and is not
+							measured.
+						</li>
+					</ul>
+				</div>
+
+				<div id="benchmark"></div>
+			</div>
+		</section>
+
+		<section class="section section--alt" id="notes">
+			<div class="container container--narrow">
+				<h2 class="section__title">Notes and sources</h2>
+				<ol class="compare__notes" id="compare-notes"></ol>
+			</div>
+		</section>
+	</main>
+
+	<footer class="footer">
+		<div class="container footer__inner">
+			<span>© GitYak · MIT licence</span>
+			<nav>
+				<a href="/">Home</a>
+				<a href="/changelog.html">Changelog</a>
+				<a href="https://github.com/Eflyax/GitYak" rel="noopener">Source code</a>
+				<a href="/privacy.html">Privacy</a>
+				<button class="footer__link" type="button" data-consent-open>Cookie settings</button>
+			</nav>
+		</div>
+	</footer>
+
+	<script type="module" src="/src/compare.ts"></script>
+</body>
+</html>
