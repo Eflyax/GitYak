@@ -28,14 +28,33 @@
 						:min-size="30"
 						class="pane-center"
 					>
-						<FileDiff
-							v-if="activePath"
-							@close="handleClose"
-						/>
-						<CommitHistory
-							v-else
-							@open-diff="openFileDiff($event)"
-						/>
+						<Splitpanes
+							horizontal
+							class="center-splitpanes"
+							@resized="onTerminalResized"
+						>
+							<Pane
+								:size="terminalShown ? 100 - heightPercent : 100"
+								class="pane-center-main"
+							>
+								<FileDiff
+									v-if="activePath"
+									@close="handleClose"
+								/>
+								<CommitHistory
+									v-else
+									@open-diff="openFileDiff($event)"
+								/>
+							</Pane>
+							<Pane
+								v-if="terminalShown"
+								:size="heightPercent"
+								:min-size="10"
+							>
+								<TerminalPanel />
+							</Pane>
+						</Splitpanes>
+						<TerminalBar v-if="terminalState === 'minimized'" />
 					</Pane>
 
 					<Pane
@@ -132,6 +151,9 @@ import MissingProjectDialog from './MissingProjectDialog.vue';
 import HookOutputDialog from './HookOutputDialog.vue';
 import ThemeEditorBar from './ThemeEditor/ThemeEditorBar.vue';
 import ProjectsSunburst from './ProjectsSunburst/ProjectsSunburst.vue';
+import TerminalPanel from './Terminal/TerminalPanel.vue';
+import TerminalBar from './Terminal/TerminalBar.vue';
+import {useTerminal, TERMINAL_COMMAND_ID} from '@/composables/useTerminal';
 import {useProjectsSunburst} from '@/composables/useProjectsSunburst';
 import {useCommitAction} from '@/composables/useCommitAction';
 import {useProject} from '@/composables/useProject';
@@ -158,6 +180,19 @@ const {runCommit, showHookOutput, hookOutput, hookOutputSuccess} = useCommitActi
 const updateNotifier = useUpdateNotifier();
 const usageStats = useUsageStatsStartup();
 const {status: updateCheckStatus} = useUpdateCheck();
+const {state: terminalState, available: terminalAvailable, heightPercent, toggle: toggleTerminal} = useTerminal();
+
+const terminalShown = computed(() => terminalState.value === 'open' || terminalState.value === 'exited');
+
+// Both panes get an explicit size that adds up to 100: splitpanes, given a new pane on top of a
+// full one, shrinks both by half the overflow, and the terminal would come back smaller each time.
+// It also reports resizes it makes itself when a pane comes or goes (no `event`); only a drag says
+// how tall the user wants the terminal.
+function onTerminalResized({event, panes}: {event?: Event; panes: Array<{size: number}>}): void {
+	if (event && panes.length === 2) {
+		heightPercent.value = Math.round(panes[1].size * 10) / 10;
+	}
+}
 
 function handleClose(): void {
 	activePath.value = null;
@@ -354,6 +389,17 @@ onMounted(() => {
 		action: toggleTooltips,
 	});
 
+	// Ctrl, not ⌘, on every platform: the chord every editor's terminal uses, and the one key
+	// the terminal panel passes through to the app (useKeyboard).
+	registerCommand({
+		id: TERMINAL_COMMAND_ID,
+		label: 'Toggle terminal',
+		shortcut: 'Ctrl+`',
+		keybinding: {key: '`', code: 'Backquote', ctrl: true},
+		isEnabled: () => terminalAvailable.value && !!currentProject.value,
+		action: toggleTerminal,
+	});
+
 	registerCommand({
 		id: 'open-repo',
 		label: 'Open repo',
@@ -386,6 +432,7 @@ onUnmounted(() => {
 	unregisterCommand('commit');
 	unregisterCommand('open-repo');
 	unregisterCommand('toggle-tooltips');
+	unregisterCommand(TERMINAL_COMMAND_ID);
 	unregisterCommand('projects-sunburst');
 	unregisterCommand('open-settings');
 	unregisterCommand('check-for-updates');
@@ -453,7 +500,30 @@ watch(
 }
 
 .pane-center {
+	display: flex;
+	flex-direction: column;
 	background-color: $bg-app;
+	overflow: hidden;
+}
+
+.center-splitpanes {
+	flex: 1;
+	min-height: 0;
+
+	// The splitter is a 1px line; a few invisible pixels either side make it grabbable.
+	> :deep(.splitpanes__splitter) {
+		position: relative;
+		z-index: 1;
+
+		&::before {
+			content: '';
+			position: absolute;
+			inset: -3px 0;
+		}
+	}
+}
+
+.pane-center-main {
 	overflow: hidden;
 }
 

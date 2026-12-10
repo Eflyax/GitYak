@@ -105,6 +105,7 @@ import {useWorkingTree} from '@/composables/useWorkingTree';
 import {useLayout} from '@/composables/useLayout';
 import {useConnectionStatus} from '@/composables/useConnectionStatus';
 import {useCommands} from '@/composables/useCommands';
+import {useTerminal} from '@/composables/useTerminal';
 import ReferenceModal from './ReferenceModal.vue';
 import PushRejectedDialog from './PushRejectedDialog.vue';
 import ToolbarVersion from './ToolbarVersion.vue';
@@ -120,7 +121,8 @@ const
 	{loadStatus} = useWorkingTree(),
 	{toggleActivityLog, toggleSettings} = useLayout(),
 	{isConnecting, isReconnecting} = useConnectionStatus(),
-	{registerCommand, unregisterCommand} = useCommands();
+	{registerCommand, unregisterCommand} = useCommands(),
+	{available: terminalAvailable, toggle: toggleTerminal} = useTerminal();
 
 const notify = useNotify();
 const showBranchModal = ref(false);
@@ -304,7 +306,7 @@ function onButtonClick(event: MouseEvent, action?: () => unknown): void {
 
 const popDisabled = computed(() => stashes.value.length === 0);
 
-const TOOLBAR_COMMAND_IDS = ['fetch', 'pull', 'push', 'stash', 'pop', 'branch'];
+const TOOLBAR_COMMAND_IDS = ['fetch', 'pull', 'push', 'stash', 'pop', 'branch', 'terminal'];
 
 onMounted(() => {
 	registerCommand({
@@ -344,6 +346,12 @@ onMounted(() => {
 		action: () => { showBranchModal.value = true; },
 		isEnabled: () => !!currentProject.value,
 	});
+	registerCommand({
+		id: 'terminal',
+		label: 'Terminal',
+		action: toggleTerminal,
+		isEnabled: () => terminalAvailable.value && !!currentProject.value && !isConnecting.value,
+	});
 });
 
 onUnmounted(() => {
@@ -379,7 +387,11 @@ const actions = computed(() => [{
 	label: 'Pop',
 	disabled: popDisabled.value,
 	onClick: handlePop,
-}]);
+}, ...(terminalAvailable.value ? [{
+	icon: 'mdi-console',
+	label: 'Terminal',
+	onClick: toggleTerminal,
+}] : [])]);
 </script>
 
 <style scoped lang="scss">

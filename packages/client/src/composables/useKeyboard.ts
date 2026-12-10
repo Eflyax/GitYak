@@ -1,5 +1,6 @@
 import {getCurrentWindow} from '@tauri-apps/api/window';
 import {useCommands} from './useCommands';
+import {TERMINAL_COMMAND_ID} from './terminal/TerminalSession';
 
 export interface IUseKeyboard {
 	mount: () => void;
@@ -19,10 +20,35 @@ async function initFullscreenTracking(): Promise<void> {
 	});
 }
 
+/**
+ * Whether a key event comes from inside the terminal panel. Checked by shape (`closest`) rather
+ * than `instanceof Element` so it runs in tests without a DOM.
+ */
+export function isTerminalTarget(target: EventTarget | null): boolean {
+	if (!target || !('closest' in target) || typeof target.closest !== 'function') {
+		return false;
+	}
+
+	return !!(target as Element).closest('.terminal-panel');
+}
+
 export const useKeyboard: () => IUseKeyboard = () => {
 	const {matchKeybinding, executeCommand, openPalette} = useCommands();
 
 	function handler(event: KeyboardEvent): void {
+		// Keys typed into the shell belong to the shell (Ctrl+R, Cmd+Shift+P in a TUI…), so app
+		// shortcuts are off there - except the toggle, so the terminal can be hidden from itself.
+		if (isTerminalTarget(event.target)) {
+			const cmd = matchKeybinding(event);
+
+			if (cmd?.id === TERMINAL_COMMAND_ID) {
+				event.preventDefault();
+				void executeCommand(cmd.id);
+			}
+
+			return;
+		}
+
 		if (event.key === 'Escape' && isFullscreen) {
 			event.preventDefault();
 		}
