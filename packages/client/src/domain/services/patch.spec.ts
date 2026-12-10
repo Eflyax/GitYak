@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import {parseFilePatch, buildPatch} from './patch';
+import {parseFilePatch, buildPatch, buildLinePatch} from './patch';
 
 const SINGLE_HUNK = `diff --git a/file.txt b/file.txt
 index 83db48f..bf269f4 100644
@@ -192,5 +192,94 @@ index 83db48f..bf269f4 100644
 		const patch = parseFilePatch(TWO_HUNKS)!;
 
 		expect(buildPatch(patch, patch.hunks[0]!).endsWith('\n')).toBe(true);
+	});
+});
+
+const MULTI = `diff --git a/f b/f
+--- a/f
++++ b/f
+@@ -1,4 +1,4 @@ fn head()
+ a
+-b
++B
+-c
++C
+ d
+`;
+
+describe('buildLinePatch', () => {
+	const
+		patch = parseFilePatch(MULTI)!,
+		hunk = patch.hunks[0]!,
+		head = 'diff --git a/f b/f\n--- a/f\n+++ b/f\n';
+
+	it('forward: keeps the chosen added line and turns the other removals into context', () => {
+		expect(buildLinePatch(patch, hunk, new Set([2]), 'forward')).toBe(
+			`${head}@@ -1,4 +1,5 @@ fn head()\n a\n b\n+B\n c\n d\n`);
+	});
+
+	it('forward: keeps only the chosen removed line', () => {
+		expect(buildLinePatch(patch, hunk, new Set([1]), 'forward')).toBe(
+			`${head}@@ -1,4 +1,3 @@ fn head()\n a\n-b\n c\n d\n`);
+	});
+
+	it('reverse: turns unchosen additions into context and drops unchosen removals', () => {
+		expect(buildLinePatch(patch, hunk, new Set([2]), 'reverse')).toBe(
+			`${head}@@ -1,3 +1,4 @@ fn head()\n a\n+B\n C\n d\n`);
+	});
+
+	it('keeps several chosen lines', () => {
+		expect(buildLinePatch(patch, hunk, new Set([1, 2]), 'forward')).toBe(
+			`${head}@@ -1,4 +1,4 @@ fn head()\n a\n-b\n+B\n c\n d\n`);
+	});
+
+	it('returns null when nothing changed remains', () => {
+		expect(buildLinePatch(patch, hunk, new Set(), 'forward')).toBeNull();
+	});
+
+	it('emits explicit counts for a hunk whose header omitted them', () => {
+		const single = parseFilePatch('diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-x\n+y\n')!;
+
+		expect(buildLinePatch(single, single.hunks[0]!, new Set([1]), 'forward')).toContain('@@ -1,1 +1,2 @@');
+	});
+
+	it('keeps CRLF line endings verbatim', () => {
+		const crlf = parseFilePatch('diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-x\r\n+y\r\n')!;
+
+		expect(buildLinePatch(crlf, crlf.hunks[0]!, new Set([1]), 'forward')).toBe(
+			`${head}@@ -1,1 +1,2 @@\n x\r\n+y\r\n`);
+	});
+
+	it('keeps the rename header untouched', () => {
+		const renamed = parseFilePatch(
+			'diff --git a/a b/b\nsimilarity index 90%\nrename from a\nrename to b\n--- a/a\n+++ b/b\n@@ -1 +1 @@\n-x\n+y\n')!;
+
+		expect(buildLinePatch(renamed, renamed.hunks[0]!, new Set([1]), 'forward')!.startsWith(
+			'diff --git a/a b/b\nsimilarity index 90%\nrename from a\nrename to b\n--- a/a\n+++ b/b\n')).toBe(true);
+	});
+
+	describe('no-newline marker', () => {
+		// "a\nb" (no trailing newline) becomes "a\nb\nc\n"
+		const
+			eof = parseFilePatch(
+				`${head}@@ -1,2 +1,3 @@\n a\n-b\n\\ No newline at end of file\n+b\n+c\n`)!,
+			eofHunk = eof.hunks[0]!;
+
+		it('a kept removed line carries its marker', () => {
+			expect(buildLinePatch(eof, eofHunk, new Set([1]), 'forward')).toBe(
+				`${head}@@ -1,2 +1,1 @@\n a\n-b\n\\ No newline at end of file\n`);
+		});
+
+		it('returns null when the marker would land on a context line that is not last', () => {
+			expect(buildLinePatch(eof, eofHunk, new Set([3]), 'forward')).toBeNull();
+			expect(buildLinePatch(eof, eofHunk, new Set([4]), 'forward')).toBeNull();
+		});
+
+		it('allows a marker on the last line of the hunk', () => {
+			const added = parseFilePatch(`${head}@@ -1 +1,2 @@\n a\n+b\n\\ No newline at end of file\n`)!;
+
+			expect(buildLinePatch(added, added.hunks[0]!, new Set([1]), 'forward')).toBe(
+				`${head}@@ -1,1 +1,2 @@\n a\n+b\n\\ No newline at end of file\n`);
+		});
 	});
 });

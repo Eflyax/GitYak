@@ -80,3 +80,101 @@ export function parseFilePatch(raw: string): IFilePatch | null {
 export function buildPatch(patch: IFilePatch, hunk: IHunk): string {
 	return [...patch.header, hunk.header, ...hunk.lines, ''].join('\n');
 }
+
+/** `forward` stages the chosen lines (`git apply --cached`), `reverse` unstages them (`--cached -R`). */
+export type TLineDirection = 'forward' | 'reverse';
+
+const HUNK_HEADER_TAIL = / @@(.*)$/;
+
+/**
+ * Re-emits one hunk with only the lines at the `keep` indexes (into `hunk.lines`) as changes.
+ * The changes left out must not take part in the apply, so they are rewritten by what the
+ * patch is applied against: forward applies to the old side, so an unchosen removal stays as
+ * context and an unchosen addition is dropped; reverse applies to the new side, so it is
+ * the other way round. The `@@` counts are recomputed, the file header is reused unchanged.
+ *
+ * A `\ No newline at end of file` marker belongs to the line before it and shares its fate.
+ * Returns null when no change remains, or when a marker would end up after a context line
+ * that is not the last line of the hunk - git would reject such a patch.
+ */
+export function buildLinePatch(
+	patch: IFilePatch,
+	hunk: IHunk,
+	keep: ReadonlySet<number>,
+	direction: TLineDirection,
+): string | null {
+	const
+		unchosen = direction === 'forward' ? '-' : '+',
+		lines: Array<string> = [];
+
+	let
+		oldCount = 0,
+		newCount = 0,
+		hasChange = false,
+		// Whether the line a following marker would belong to survived, and as what.
+		previousKind: 'context' | 'change' | 'dropped' = 'dropped',
+		contextMarkerAt = -1;
+
+	hunk.lines.forEach((line, index) => {
+		const kind = line[0];
+
+		if (kind === '\\') {
+			if (previousKind === 'dropped') {
+				return;
+			}
+
+			lines.push(line);
+
+			if (previousKind === 'context') {
+				contextMarkerAt = lines.length - 1;
+			}
+
+			return;
+		}
+
+		if (kind === ' ') {
+			lines.push(line);
+			oldCount++;
+			newCount++;
+			previousKind = 'context';
+
+			return;
+		}
+
+		if (keep.has(index)) {
+			lines.push(line);
+			kind === '-' ? oldCount++ : newCount++;
+			hasChange = true;
+			previousKind = 'change';
+
+			return;
+		}
+
+		if (kind === unchosen) {
+			lines.push(' ' + line.slice(1));
+			oldCount++;
+			newCount++;
+			previousKind = 'context';
+
+			return;
+		}
+
+		previousKind = 'dropped';
+	});
+
+	if (!hasChange) {
+		return null;
+	}
+
+	// A marker may only close the hunk: anything after it would be appended to a line that
+	// is declared to have no newline.
+	if (contextMarkerAt !== -1 && contextMarkerAt !== lines.length - 1) {
+		return null;
+	}
+
+	const
+		tail = HUNK_HEADER_TAIL.exec(hunk.header)?.[1] ?? '',
+		header = `@@ -${hunk.oldStart},${oldCount} +${hunk.newStart},${newCount} @@${tail}`;
+
+	return [...patch.header, header, ...lines, ''].join('\n');
+}
