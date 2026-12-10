@@ -326,6 +326,7 @@ import {EFileArea, EFileStatus} from '@/domain';
 import type {IFileStatus} from '@/domain';
 import {useDiffViewSettings} from '@/composables/useDiffViewSettings';
 import type {TDiffView} from '@/composables/useDiffViewSettings';
+import {isTerminalTarget} from '@/composables/useKeyboard';
 
 const emit = defineEmits<{
 	close: []
@@ -333,8 +334,10 @@ const emit = defineEmits<{
 
 const {paletteOpen} = useCommands();
 
-// Esc closes the editor. Capture phase so it fires before Monaco swallows the key.
+// Esc closes the editor. Capture phase so it fires before Monaco swallows the key - which also
+// puts it ahead of xterm, so Escape typed into the terminal (vim, less) is left to the shell.
 function onKeydown(event: KeyboardEvent): void {
+	if (isTerminalTarget(event.target)) return;
 	if (event.key !== 'Escape' || paletteOpen.value) return;
 
 	event.preventDefault();

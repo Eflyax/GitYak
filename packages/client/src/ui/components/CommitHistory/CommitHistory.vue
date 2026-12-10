@@ -218,6 +218,7 @@ import {useListNav} from '@/composables/useListNav';
 import {useCommands} from '@/composables/useCommands';
 import {useRepoMaintenance} from '@/composables/useRepoMaintenance';
 import type {ICommit} from '@/domain';
+import {isTerminalTarget} from '@/composables/useKeyboard';
 import {computeRowWindow, scrollTopToReveal} from '@/domain/services/rowWindow';
 
 
@@ -527,6 +528,9 @@ function isTypingTarget(target: EventTarget | null): boolean {
 // menu's "Delete stash" does. Only while the commit list drives the keyboard, so it does
 // not fire while typing in search or when another list/panel is active.
 function onKeydown(event: KeyboardEvent): void {
+	// Keys typed into the terminal belong to the shell (Ctrl+F is readline's forward-char).
+	if (isTerminalTarget(event.target)) return;
+
 	// Cmd/Ctrl+F opens the floating search over the history, replacing the browser's own find.
 	if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && (event.key === 'f' || event.key === 'F')) {
 		if (!currentProject.value || needsInit.value || paletteOpen.value) return;

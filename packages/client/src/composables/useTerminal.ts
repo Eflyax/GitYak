@@ -15,8 +15,9 @@ export {TERMINAL_COMMAND_ID};
 
 const HEIGHT_KEY = 'git-yak:terminal-height';
 const DEFAULT_HEIGHT = 33;
-const MIN_HEIGHT = 10;
-const MAX_HEIGHT = 90;
+/** Terminal pane height bounds in percent of the center pane; the rest always shows the history or diff. */
+export const TERMINAL_MIN_HEIGHT = 10;
+export const TERMINAL_MAX_HEIGHT = 90;
 
 export interface IUseTerminal {
 	state: Readonly<Ref<TTerminalState>>;
@@ -38,7 +39,7 @@ function readHeight(): number {
 	try {
 		const stored = Number(localStorage.getItem(HEIGHT_KEY));
 
-		return stored >= MIN_HEIGHT && stored <= MAX_HEIGHT ? stored : DEFAULT_HEIGHT;
+		return stored >= TERMINAL_MIN_HEIGHT && stored <= TERMINAL_MAX_HEIGHT ? stored : DEFAULT_HEIGHT;
 	}
 	catch {
 		return DEFAULT_HEIGHT;

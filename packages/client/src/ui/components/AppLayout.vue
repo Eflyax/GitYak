@@ -35,6 +35,7 @@
 						>
 							<Pane
 								:size="terminalShown ? 100 - heightPercent : 100"
+								:min-size="10"
 								class="pane-center-main"
 							>
 								<FileDiff
@@ -49,7 +50,8 @@
 							<Pane
 								v-if="terminalShown"
 								:size="heightPercent"
-								:min-size="10"
+								:min-size="TERMINAL_MIN_HEIGHT"
+								:max-size="TERMINAL_MAX_HEIGHT"
 							>
 								<TerminalPanel />
 							</Pane>
@@ -153,7 +155,7 @@ import ThemeEditorBar from './ThemeEditor/ThemeEditorBar.vue';
 import ProjectsSunburst from './ProjectsSunburst/ProjectsSunburst.vue';
 import TerminalPanel from './Terminal/TerminalPanel.vue';
 import TerminalBar from './Terminal/TerminalBar.vue';
-import {useTerminal, TERMINAL_COMMAND_ID} from '@/composables/useTerminal';
+import {useTerminal, TERMINAL_COMMAND_ID, TERMINAL_MIN_HEIGHT, TERMINAL_MAX_HEIGHT} from '@/composables/useTerminal';
 import {useProjectsSunburst} from '@/composables/useProjectsSunburst';
 import {useCommitAction} from '@/composables/useCommitAction';
 import {useProject} from '@/composables/useProject';
@@ -190,7 +192,10 @@ const terminalShown = computed(() => terminalState.value === 'open' || terminalS
 // how tall the user wants the terminal.
 function onTerminalResized({event, panes}: {event?: Event; panes: Array<{size: number}>}): void {
 	if (event && panes.length === 2) {
-		heightPercent.value = Math.round(panes[1].size * 10) / 10;
+		const size = Math.round(panes[1].size * 10) / 10;
+
+		// Clamped like the stored value is on load, so a saved height is never thrown away.
+		heightPercent.value = Math.min(TERMINAL_MAX_HEIGHT, Math.max(TERMINAL_MIN_HEIGHT, size));
 	}
 }
 
