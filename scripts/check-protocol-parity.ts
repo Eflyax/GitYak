@@ -20,18 +20,10 @@ const BUN_EXEMPT = [
 // TauriLocalClient is the THIRD implementation of ITransportClient: the desktop app talks to
 // Tauri commands rather than to a socket, so a command handled by both socket backends can
 // still be missing here - as gitRebase was. The agent socket and the heartbeat are tunnel
-// concerns with no counterpart, and repository watching needs a Tauri event channel, which is
-// a separate, deferred decision.
+// concerns with no counterpart.
 const TAURI_EXEMPT = [
 	ENetworkCommand.SshAgentInit,
 	ENetworkCommand.Heartbeat,
-	ENetworkCommand.WatchRepo,
-	ENetworkCommand.UnwatchRepo,
-	// PTY: implemented in Task N of docs/superpowers/plans/2026-12-10-terminal.md
-	ENetworkCommand.PtySpawn,
-	ENetworkCommand.PtyWrite,
-	ENetworkCommand.PtyResize,
-	ENetworkCommand.PtyKill,
 ];
 
 const

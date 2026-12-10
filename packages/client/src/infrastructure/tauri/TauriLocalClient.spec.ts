@@ -1,6 +1,32 @@
-import {describe, expect, it} from 'vitest';
+import {beforeEach, describe, expect, it, vi} from 'vitest';
 import {ENetworkCommand} from '@git-yak/protocol';
+import type {IWsEvent} from '@git-yak/protocol';
 import {TauriLocalClient} from './TauriLocalClient';
+
+// A stand-in for the Tauri IPC: invoke fails as it does outside Tauri unless a test says
+// otherwise, and every Channel is kept so a test can play the Rust side of it.
+const tauri = vi.hoisted(() => ({
+	invoke: vi.fn(),
+	channels: [] as Array<{onmessage: (message: unknown) => void}>,
+}));
+
+vi.mock('@tauri-apps/api/core', () => ({
+	invoke: (...args: Array<unknown>) => tauri.invoke(...args),
+	Channel: class {
+		onmessage: (message: unknown) => void;
+
+		constructor(onmessage: (message: unknown) => void) {
+			this.onmessage = onmessage;
+			tauri.channels.push(this);
+		}
+	},
+}));
+
+beforeEach(() => {
+	tauri.invoke.mockReset();
+	tauri.invoke.mockRejectedValue(new Error('invoke is not available outside Tauri'));
+	tauri.channels.length = 0;
+});
 
 // TauriLocalClient is the third implementation of ITransportClient, alongside the Bun server
 // and the Rust worker, and the only one the e2e suite (which runs in web mode) cannot reach.
@@ -12,15 +38,18 @@ const HANDLED = [
 	ENetworkCommand.ReadFile,
 	ENetworkCommand.WriteFile,
 	ENetworkCommand.BrowseFiles,
+	ENetworkCommand.WatchRepo,
+	ENetworkCommand.UnwatchRepo,
+	ENetworkCommand.PtySpawn,
+	ENetworkCommand.PtyWrite,
+	ENetworkCommand.PtyResize,
+	ENetworkCommand.PtyKill,
 ];
 
-// Deliberately not handled: the agent socket and heartbeat are SSH-tunnel concerns, and
-// watchRepo needs a Tauri event channel, which is a separate, deferred decision.
+// Deliberately not handled: the agent socket and heartbeat are SSH-tunnel concerns.
 const UNHANDLED = [
 	ENetworkCommand.SshAgentInit,
 	ENetworkCommand.Heartbeat,
-	ENetworkCommand.WatchRepo,
-	ENetworkCommand.UnwatchRepo,
 ];
 
 async function messageOf(command: ENetworkCommand, payload: Record<string, unknown> = {}): Promise<string> {
@@ -75,5 +104,83 @@ describe('TauriLocalClient gitRebase validation', () => {
 			upstream: 'main',
 			todo_path: '../../etc/passwd',
 		})).toBe('Access denied: todo path outside repository: /etc/passwd');
+	});
+});
+
+describe('TauriLocalClient events', () => {
+	it('watches the repository and hands every change to every listener as an event frame', async () => {
+		tauri.invoke.mockResolvedValue(null);
+		const
+			client = new TauriLocalClient(),
+			first: Array<IWsEvent> = [],
+			second: Array<IWsEvent> = [];
+
+		client.onEvent(event => first.push(event));
+		const off = client.onEvent(event => second.push(event));
+
+		await client.call(ENetworkCommand.WatchRepo, {repo_path: '/repo'});
+
+		expect(tauri.invoke).toHaveBeenCalledWith('watch_repo', {repoPath: '/repo', onEvent: tauri.channels[0]});
+		tauri.channels[0].onmessage({event: 'repoChanged', paths: ['/repo/.git/HEAD']});
+		off();
+		tauri.channels[0].onmessage({event: 'repoChanged', paths: []});
+
+		expect(first).toEqual([
+			{type: 'event', event: 'repoChanged', paths: ['/repo/.git/HEAD']},
+			{type: 'event', event: 'repoChanged', paths: []},
+		]);
+		expect(second).toEqual([{type: 'event', event: 'repoChanged', paths: ['/repo/.git/HEAD']}]);
+	});
+
+	it('spawns a terminal and streams its output and exit', async () => {
+		tauri.invoke.mockResolvedValue('pty-1');
+		const
+			client = new TauriLocalClient(),
+			events: Array<IWsEvent> = [];
+
+		client.onEvent(event => events.push(event));
+
+		expect(await client.call(ENetworkCommand.PtySpawn, {repo_path: '/repo', cols: 100, rows: 30}))
+			.toEqual({pty_id: 'pty-1'});
+		expect(tauri.invoke).toHaveBeenCalledWith('pty_spawn', {
+			repoPath: '/repo',
+			cols: 100,
+			rows: 30,
+			onEvent: tauri.channels[0],
+		});
+
+		tauri.channels[0].onmessage({event: 'ptyData', ptyId: 'pty-1', data: 'aGk='});
+		tauri.channels[0].onmessage({event: 'ptyExit', ptyId: 'pty-1', code: 0});
+
+		expect(events).toEqual([
+			{type: 'event', event: 'ptyData', ptyId: 'pty-1', data: 'aGk='},
+			{type: 'event', event: 'ptyExit', ptyId: 'pty-1', code: 0},
+		]);
+	});
+
+	it('maps terminal input, resize and kill to their commands', async () => {
+		tauri.invoke.mockResolvedValue(null);
+		const client = new TauriLocalClient();
+
+		await client.call(ENetworkCommand.PtyWrite, {pty_id: 'pty-1', data: 'bHMK'});
+		await client.call(ENetworkCommand.PtyResize, {pty_id: 'pty-1', cols: 120, rows: 40});
+		await client.call(ENetworkCommand.PtyKill, {pty_id: 'pty-1'});
+		await client.call(ENetworkCommand.UnwatchRepo, {});
+
+		expect(tauri.invoke.mock.calls).toEqual([
+			['pty_write', {ptyId: 'pty-1', data: 'bHMK'}],
+			['pty_resize', {ptyId: 'pty-1', cols: 120, rows: 40}],
+			['pty_kill', {ptyId: 'pty-1'}],
+			['unwatch_repo'],
+		]);
+	});
+
+	it('never reports a reconnect: there is no connection to drop', () => {
+		const off = new TauriLocalClient().onReconnect(() => {
+			throw new Error('unexpected reconnect');
+		});
+
+		expect(off).toBeTypeOf('function');
+		off();
 	});
 });

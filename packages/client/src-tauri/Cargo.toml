@@ -31,6 +31,11 @@ minisign-verify = "0.2"
 base64 = "0.22"
 # getuid() for the per-user update download folder.
 libc = "0.2"
+# The built-in terminal (pty.rs): a pseudo-terminal on Unix and ConPTY on Windows.
+portable-pty = "0.9"
+# Live refresh of the open repository (repo_watch.rs), as in the Rust remote worker.
+notify = "6"
+notify-debouncer-mini = "0.4"
 
 # macOS/Windows update through the official updater (Linux uses deb_update.rs); desktop only.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

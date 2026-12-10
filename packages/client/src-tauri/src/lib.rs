@@ -1,4 +1,6 @@
 mod deb_update;
+mod pty;
+mod repo_watch;
 mod shared_commands;
 mod webview_fit;
 
@@ -93,7 +95,16 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(webview_fit::on_window_event)
-        .invoke_handler(tauri::generate_handler![detect_ssh_keys, find_free_port, get_server_binary_path, get_file_size, write_log, get_login_shell_path, get_platform, browse_directory, read_file_at, read_file_bytes, write_file_at, list_theme_files, terminate_process, download_deb_update, install_deb_update, restart_after_update])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .manage(repo_watch::WatchState::default())
+        .manage(pty::PtyState::default())
+        .invoke_handler(tauri::generate_handler![detect_ssh_keys, find_free_port, get_server_binary_path, get_file_size, write_log, get_login_shell_path, get_platform, browse_directory, read_file_at, read_file_bytes, write_file_at, list_theme_files, terminate_process, download_deb_update, install_deb_update, restart_after_update, repo_watch::watch_repo, repo_watch::unwatch_repo, pty::pty_spawn, pty::pty_write, pty::pty_resize, pty::pty_kill])
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Terminals do not outlive the app: hang every shell up on the way out.
+            if let tauri::RunEvent::Exit = event {
+                use tauri::Manager;
+                pty::kill_all(&app.state::<pty::PtyState>());
+            }
+        });
 }

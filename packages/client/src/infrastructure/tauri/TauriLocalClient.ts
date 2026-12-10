@@ -1,12 +1,13 @@
 import {Command} from '@tauri-apps/plugin-shell';
 import type {Child} from '@tauri-apps/plugin-shell';
-import {invoke} from '@tauri-apps/api/core';
+import {Channel, invoke} from '@tauri-apps/api/core';
 import type {IGitProcess, ITransportClient} from '../ITransportClient';
 import {runSpawnedGit, streamEncoding} from '../spawnedGit';
 import {getShellPath} from './shellPath';
 import {buildRebasePlan, validateRepoPath} from './rebaseArgs';
 import {ENetworkCommand} from '@/domain';
 import {blobObjectName} from '@git-yak/protocol';
+import type {IPtySpawnResult, IWsEvent, IWsPtyDataEvent, IWsPtyExitEvent, IWsRepoChangedEvent} from '@git-yak/protocol';
 import {bytesToBase64} from '@/domain/services/base64';
 
 interface IDirEntry {
@@ -24,12 +25,52 @@ async function gitEnv(extra: Record<string, string> = {}): Promise<Record<string
 	return {PATH: await getShellPath(), GIT_TERMINAL_PROMPT: '0', ...extra};
 }
 
+/** An event as the Rust side sends it over a Channel: the frame without its `type`. */
+type TShellEvent =
+	| Omit<IWsRepoChangedEvent, 'type'>
+	| Omit<IWsPtyDataEvent, 'type'>
+	| Omit<IWsPtyExitEvent, 'type'>;
+
+/** The watcher and the terminal stream through IPC channels, which Tauri 1 does not have. */
+function requireChannels(): void {
+	if (__APP_FLAVOR__ === 'tauri-v1') {
+		throw new Error('Not available in this build');
+	}
+}
+
 /** SIGTERM, so git can clean up after itself - Child.kill() is SIGKILL. */
 async function terminateGently(child: Child): Promise<void> {
 	await invoke('terminate_process', {pid: child.pid});
 }
 
 export class TauriLocalClient implements ITransportClient {
+	// A set, as on the WebSocket transports: the repo watcher and the terminal both listen.
+	private readonly eventListeners = new Set<(event: IWsEvent) => void>();
+
+	onEvent(callback: (event: IWsEvent) => void): () => void {
+		this.eventListeners.add(callback);
+
+		return () => {
+			this.eventListeners.delete(callback);
+		};
+	}
+
+	/** Commands are in-process calls: there is no connection to drop, so this never fires. */
+	onReconnect(_callback: () => void): () => void {
+		return () => {};
+	}
+
+	/** A channel that hands every event to every listener, as a protocol event frame. */
+	private eventChannel(): Channel<TShellEvent> {
+		return new Channel<TShellEvent>(message => {
+			const event = {...message, type: 'event'} as IWsEvent;
+
+			for (const listener of [...this.eventListeners]) {
+				listener(event);
+			}
+		});
+	}
+
 	// Cancelling a clone must not leave its half-made folder behind, which a later clone into
 	// the same place would refuse; git removes it itself when it is terminated, not killed.
 	spawnGit(repoPath: string, args: Array<string>, onOutput: (line: string) => void): IGitProcess {
@@ -152,6 +193,53 @@ export class TauriLocalClient implements ITransportClient {
 					path,
 					entries: entries.map(e => ({name: e.name, isDirectory: e.is_directory})),
 				};
+			}
+
+			case ENetworkCommand.WatchRepo: {
+				requireChannels();
+				await invoke('watch_repo', {repoPath: payload['repo_path'], onEvent: this.eventChannel()});
+
+				return null;
+			}
+
+			case ENetworkCommand.UnwatchRepo: {
+				requireChannels();
+				await invoke('unwatch_repo');
+
+				return null;
+			}
+
+			case ENetworkCommand.PtySpawn: {
+				requireChannels();
+				const ptyId = await invoke<string>('pty_spawn', {
+					repoPath: payload['repo_path'],
+					cols: payload['cols'],
+					rows: payload['rows'],
+					onEvent: this.eventChannel(),
+				});
+
+				return {pty_id: ptyId} satisfies IPtySpawnResult;
+			}
+
+			case ENetworkCommand.PtyWrite: {
+				requireChannels();
+				await invoke('pty_write', {ptyId: payload['pty_id'], data: payload['data']});
+
+				return null;
+			}
+
+			case ENetworkCommand.PtyResize: {
+				requireChannels();
+				await invoke('pty_resize', {ptyId: payload['pty_id'], cols: payload['cols'], rows: payload['rows']});
+
+				return null;
+			}
+
+			case ENetworkCommand.PtyKill: {
+				requireChannels();
+				await invoke('pty_kill', {ptyId: payload['pty_id']});
+
+				return null;
 			}
 
 			default:
