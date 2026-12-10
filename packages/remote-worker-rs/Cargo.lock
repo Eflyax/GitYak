@@ -573,6 +573,7 @@ version = "2.9.3"
 dependencies = [
  "axum",
  "futures-util",
+ "libc",
  "notify",
  "notify-debouncer-mini",
  "serde",

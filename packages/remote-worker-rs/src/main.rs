@@ -16,7 +16,13 @@ const PID_FILE: &str = "/tmp/gityak.pid";
 /// The token is printed only on the SERVER_READY line (which travels over the authenticated ssh
 /// channel to our own client) and then required on the WebSocket before any command runs.
 fn generate_token() -> String {
-	let mut bytes = [0u8; 32];
+	random_hex(32)
+}
+
+/// `len` bytes from the OS CSPRNG, hex-encoded. Also names terminal sessions, so one client
+/// cannot guess another's pty_id.
+pub fn random_hex(len: usize) -> String {
+	let mut bytes = vec![0u8; len];
 	let mut f = std::fs::File::open("/dev/urandom").expect("Failed to open /dev/urandom");
 	std::io::Read::read_exact(&mut f, &mut bytes).expect("Failed to read /dev/urandom");
 	bytes.iter().map(|b| format!("{b:02x}")).collect()

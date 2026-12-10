@@ -17,6 +17,7 @@ pub struct AppState {
 	pub watcher: Arc<Mutex<Option<WatcherHandle>>>,
 	/// The per-session secret a client must present before any command is dispatched.
 	pub token: Arc<String>,
+	pub ptys: crate::commands::pty::PtyMap,
 }
 
 pub fn make_router(last_heartbeat: Arc<Mutex<Instant>>, token: String) -> Router {
@@ -26,6 +27,7 @@ pub fn make_router(last_heartbeat: Arc<Mutex<Instant>>, token: String) -> Router
 			last_heartbeat,
 			watcher: Arc::new(Mutex::new(None)),
 			token: Arc::new(token),
+			ptys: Default::default(),
 		})
 }
 
@@ -81,11 +83,12 @@ mod tests {
 }
 
 async fn handle_socket(socket: WebSocket, state: AppState) {
-	// Each connection owns its own watcher slot. The AppState injected by axum is shared
-	// across every socket, so writing the watcher into it would let one client clobber
-	// another's watch and let any disconnect stop everyone's.
+	// Each connection owns its own watcher slot and terminals. The AppState injected by axum is
+	// shared across every socket, so writing them into it would let one client clobber another's
+	// watch or reach its shells, and let any disconnect stop everyone's.
 	let state = AppState {
 		watcher: Arc::new(Mutex::new(None)),
+		ptys: Default::default(),
 		..state
 	};
 
@@ -137,6 +140,16 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
 				}
 			}
 
+			// Keystrokes and resizes, the busiest frames while a terminal is open, are answered
+			// here without awaiting or a second parse in dispatch. They still wait for a command
+			// already running in dispatch, which this loop awaits inline.
+			if let Some(response) = crate::commands::pty::try_fast_path(&text, &state) {
+				if tx.send(response).is_err() {
+					break;
+				}
+				continue;
+			}
+
 			let response = crate::commands::dispatch(&text, &state, &tx).await;
 
 			if let Some(response) = response {
@@ -148,6 +161,7 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
 	}
 
 	crate::commands::watch_repo::stop(&state);
+	crate::commands::pty::stop_all(&state);
 	drop(tx);
 	let _ = writer.await;
 

@@ -5,6 +5,7 @@ mod heartbeat;
 mod read_blob;
 mod read_file;
 mod write_file;
+pub mod pty;
 pub mod watch_repo;
 
 use std::path::{Component, Path, PathBuf};
@@ -38,6 +39,11 @@ pub async fn dispatch(raw: &str, state: &AppState, tx: &UnboundedSender<String>)
 		"heartbeat" => heartbeat::run(&req, state),
 		"watchRepo" => watch_repo::run(&req, state, tx),
 		"unwatchRepo" => watch_repo::unwatch(&req, state),
+		"ptySpawn" => pty::spawn(&req, state, tx),
+		// Normally answered by pty::try_fast_path before dispatch; listed so every command has an arm.
+		"ptyWrite" => pty::write(&req, state),
+		"ptyResize" => pty::resize(&req, state),
+		"ptyKill" => pty::kill(&req, state),
 		unknown => protocol::error(&req.request_id, &format!("Unknown command: {unknown}")),
 	};
 
