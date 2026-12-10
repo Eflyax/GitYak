@@ -154,7 +154,7 @@ export const CATEGORIES: ReadonlyArray<ICategory> = [
 				yes(), yes(), yes(), yes(), partial('githubDesktopHunks'), partial('gitExtensionsHunks'),
 			)},
 			{label: 'Stage single lines', cells: cells(
-				planned(), yes(), yes(), yes(), yes(), yes(),
+				yes(), yes(), yes(), yes(), yes(), yes(),
 			)},
 			{label: 'Side-by-side diff', cells: cells(
 				yes(), yes(), yes(), unknown('towerSideBySide'), yes(), partial('gitExtensionsSideBySide'),
