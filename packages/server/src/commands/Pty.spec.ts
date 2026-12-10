@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from 'vitest';
-import {isEnabled, kill, spawn, stop} from './Pty';
+import {isEnabled, kill, shellEnv, spawn, stop} from './Pty';
 
 function fakeWs() {
 	return {send: vi.fn<(msg: string) => void>()};
@@ -16,6 +16,17 @@ describe('isEnabled', () => {
 
 	it('allows POSIX with the flag', () => {
 		expect(isEnabled({GITYAK_TERMINAL: '1'}, 'linux')).toEqual({ok: true});
+	});
+});
+
+describe('shellEnv', () => {
+	it('drops the server settings and keeps the user environment', () => {
+		const env = shellEnv({
+			PORT: '3000', ONESHOT: '1', GITYAK_TOKEN: 'secret', GITYAK_TERMINAL: '1', GITYAK_HOST: '0.0.0.0',
+			GITYAK_ALLOWED_ORIGINS: '*', SSH_AUTH_SOCK: '/agent', HOME: '/home/u', PATH: '/bin', TERM: 'dumb',
+		});
+
+		expect(env).toEqual({SSH_AUTH_SOCK: '/agent', HOME: '/home/u', PATH: '/bin', TERM: 'xterm-256color', COLORTERM: 'truecolor'});
 	});
 });
 

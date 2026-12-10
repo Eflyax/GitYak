@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {ENetworkCommand, isAuthRequest, isErrorResponse, isPtyDataEvent, isPtyExitEvent, isRepoChangedEvent, isSuccessResponse, isWsEvent} from './index';
+import {ENetworkCommand, isAuthRequest, isErrorResponse, isPtyStrippedEnv, isPtyDataEvent, isPtyExitEvent, isRepoChangedEvent, isSuccessResponse, isWsEvent} from './index';
 
 describe('ENetworkCommand', () => {
 	it('pins the wire values the Rust worker matches on', () => {
@@ -192,5 +192,19 @@ describe('ws events', () => {
 		expect(isRepoChangedEvent(exit)).toBe(false);
 		expect(isPtyDataEvent(exit)).toBe(false);
 		expect(isPtyExitEvent(data)).toBe(false);
+	});
+});
+
+describe('isPtyStrippedEnv', () => {
+	it('strips the worker and server settings', () => {
+		['PORT', 'ONESHOT', 'GITYAK_TOKEN', 'GITYAK_TERMINAL', 'GITYAK_HOST', 'GITYAK_ALLOWED_ORIGINS'].forEach(name => {
+			expect(isPtyStrippedEnv(name)).toBe(true);
+		});
+	});
+
+	it('keeps what the shell needs', () => {
+		['SSH_AUTH_SOCK', 'SHELL', 'HOME', 'PATH', 'LANG', 'TERM', 'PORTAL', 'MY_PORT', 'gityak_x'].forEach(name => {
+			expect(isPtyStrippedEnv(name)).toBe(false);
+		});
 	});
 });

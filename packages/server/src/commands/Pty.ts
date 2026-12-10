@@ -1,5 +1,6 @@
 import {existsSync} from 'node:fs';
 import {isAbsolute, resolve} from 'node:path';
+import {isPtyStrippedEnv} from '@git-yak/protocol';
 import type {IWsRequest} from '@git-yak/protocol';
 
 export const ENABLED_ENV = 'GITYAK_TERMINAL';
@@ -40,6 +41,13 @@ export function isEnabled(
 	}
 
 	return {ok: true};
+}
+
+/** The shell's environment: the server's own, minus its settings (token, port), plus the terminal type. */
+export function shellEnv(env: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
+	const kept = Object.fromEntries(Object.entries(env).filter(([name]) => !isPtyStrippedEnv(name)));
+
+	return {...kept, TERM: TERM_NAME, COLORTERM: 'truecolor'};
 }
 
 function fail(ws: ISocket, requestId: unknown, message: string): void {
@@ -104,7 +112,7 @@ export function spawn(ws: ISocket, data: IWsRequest): void {
 
 		proc = Bun.spawn([shell, '-l'], {
 			cwd: root,
-			env: {...process.env, TERM: TERM_NAME, COLORTERM: 'truecolor'},
+			env: shellEnv(),
 			terminal: {
 				cols: dimension(data['cols'], DEFAULT_COLS),
 				rows: dimension(data['rows'], DEFAULT_ROWS),

@@ -92,6 +92,16 @@ export interface IPtySpawnResult {
 	pty_id: string;
 }
 
+/**
+ * Whether a variable of GitYak's own process must be kept out of a terminal's shell: the
+ * worker runs as `ONESHOT=1 PORT=0`, and the server's `GITYAK_*` settings include its token.
+ * The Rust worker (commands/pty.rs) and the Tauri shell (src-tauri/src/pty.rs) keep their
+ * own copy of this rule; change all three together.
+ */
+export function isPtyStrippedEnv(name: string): boolean {
+	return name === 'PORT' || name === 'ONESHOT' || name.startsWith('GITYAK_');
+}
+
 export function isAuthRequest(value: unknown): value is IWsAuthRequest {
 	return isRecord(value)
 		&& value['type'] === 'auth'

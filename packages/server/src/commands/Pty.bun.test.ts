@@ -152,6 +152,39 @@ describe.skipIf(process.platform === 'win32')('Pty live shell', () => {
 		expect(ws.frames.filter(f => f['status'] === 'success').length).toBeGreaterThanOrEqual(2);
 	});
 
+	it('keeps the server settings out of the shell', async () => {
+		const saved = {PORT: process.env['PORT'], GITYAK_TOKEN: process.env['GITYAK_TOKEN']};
+		const ws = fakeWs();
+
+		process.env['PORT'] = '4321';
+		process.env['GITYAK_TOKEN'] = 'secret';
+
+		try {
+			spawn(ws, req('ptySpawn', {repo_path: tmpdir(), cols: 80, rows: 24}));
+		}
+		finally {
+			Object.entries(saved).forEach(([name, value]) => {
+				if (value === undefined) {
+					delete process.env[name];
+				}
+				else {
+					process.env[name] = value;
+				}
+			});
+		}
+
+		const ptyId = (ws.frames[0] as {data: {pty_id: string}}).data.pty_id;
+		const output = () => ws.frames
+			.filter(f => f['event'] === 'ptyData')
+			.map(f => Buffer.from(f['data'] as string, 'base64').toString())
+			.join('');
+
+		write(ws, req('ptyWrite', {pty_id: ptyId, data: b64('echo "env-probe port=[${PORT-unset}] token=[${GITYAK_TOKEN-unset}] terminal=[${GITYAK_TERMINAL-unset}]"; exit\n')}));
+		await waitFor(ws, f => f['event'] === 'ptyExit');
+
+		expect(output()).toContain('env-probe port=[unset] token=[unset] terminal=[unset]');
+	});
+
 	it('rejects a missing repo_path', () => {
 		const ws = fakeWs();
 

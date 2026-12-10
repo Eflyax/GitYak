@@ -7,7 +7,7 @@
 //! call keeps the file open) nor is safe (the number can be reused by the next open).
 
 use std::collections::HashMap;
-use std::ffi::CString;
+use std::ffi::{CString, OsString};
 use std::os::raw::c_char;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::io::RawFd;
@@ -90,17 +90,18 @@ fn cstring(bytes: &[u8]) -> Result<CString, String> {
 	CString::new(bytes).map_err(|_| "Path or environment contains a NUL byte".to_string())
 }
 
-/// Forks a login shell onto a new pseudo-terminal in `cwd`. Everything the child needs is built
-/// before the fork: between fork and exec the child of a multi-threaded process may only make
-/// async-signal-safe calls, so no allocation happens there.
-fn fork_shell(cwd: &Path, mut size: libc::winsize) -> Result<(RawFd, libc::pid_t), String> {
-	let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
-	let shell = cstring(shell.as_bytes())?;
-	let login = cstring(b"-l")?;
-	let argv: [*const c_char; 3] = [shell.as_ptr(), login.as_ptr(), std::ptr::null()];
+/// Whether a variable of the worker's own environment is kept out of the shell: it runs as
+/// `ONESHOT=1 PORT=0`, which would otherwise make every dev server in the terminal bind a random
+/// port. Same rule as `isPtyStrippedEnv` in packages/protocol/src/index.ts; change them together.
+fn is_stripped_env(name: &[u8]) -> bool {
+	name == b"PORT" || name == b"ONESHOT" || name.starts_with(b"GITYAK_")
+}
 
-	let mut env: Vec<CString> = std::env::vars_os()
-		.filter(|(key, _)| key != "TERM" && key != "COLORTERM")
+/// The shell's environment as `KEY=value` entries: the worker's own minus its settings, with the
+/// terminal type set.
+fn shell_env(vars: impl Iterator<Item = (OsString, OsString)>) -> Result<Vec<CString>, String> {
+	let mut env: Vec<CString> = vars
+		.filter(|(key, _)| key != "TERM" && key != "COLORTERM" && !is_stripped_env(key.as_bytes()))
 		.filter_map(|(key, value)| {
 			let mut entry = key.as_bytes().to_vec();
 			entry.push(b'=');
@@ -110,6 +111,19 @@ fn fork_shell(cwd: &Path, mut size: libc::winsize) -> Result<(RawFd, libc::pid_t
 		.collect();
 	env.push(cstring(format!("TERM={TERM_NAME}").as_bytes())?);
 	env.push(cstring(b"COLORTERM=truecolor")?);
+	Ok(env)
+}
+
+/// Forks a login shell onto a new pseudo-terminal in `cwd`. Everything the child needs is built
+/// before the fork: between fork and exec the child of a multi-threaded process may only make
+/// async-signal-safe calls, so no allocation happens there.
+fn fork_shell(cwd: &Path, mut size: libc::winsize) -> Result<(RawFd, libc::pid_t), String> {
+	let shell = std::env::var_os("SHELL").filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
+	let shell = cstring(shell.as_bytes())?;
+	let login = cstring(b"-l")?;
+	let argv: [*const c_char; 3] = [shell.as_ptr(), login.as_ptr(), std::ptr::null()];
+
+	let env = shell_env(std::env::vars_os())?;
 	let envp: Vec<*const c_char> = env.iter().map(|e| e.as_ptr()).chain([std::ptr::null()]).collect();
 
 	let cwd = cstring(cwd.as_os_str().as_bytes())?;
@@ -533,6 +547,28 @@ mod tests {
 			.flat_map(|f| crate::base64::decode(f["data"].as_str().unwrap()).unwrap())
 			.collect();
 		String::from_utf8_lossy(&bytes).into_owned()
+	}
+
+	#[test]
+	fn the_shell_env_drops_the_worker_settings() {
+		let vars = [
+			("PORT", "0"), ("ONESHOT", "1"), ("GITYAK_TOKEN", "secret"), ("GITYAK_TERMINAL", "1"),
+			("SSH_AUTH_SOCK", "/agent"), ("HOME", "/home/u"), ("PATH", "/bin"), ("LANG", "C.UTF-8"),
+			("SHELL", "/bin/sh"), ("TERM", "dumb"), ("PORTAL", "kept"),
+		]
+		.map(|(k, v)| (OsString::from(k), OsString::from(v)));
+		let env: Vec<String> = shell_env(vars.into_iter())
+			.unwrap()
+			.into_iter()
+			.map(|e| e.into_string().unwrap())
+			.collect();
+		assert_eq!(
+			env,
+			[
+				"SSH_AUTH_SOCK=/agent", "HOME=/home/u", "PATH=/bin", "LANG=C.UTF-8", "SHELL=/bin/sh",
+				"PORTAL=kept", "TERM=xterm-256color", "COLORTERM=truecolor",
+			]
+		);
 	}
 
 	fn master_and_child(state: &AppState, pty_id: &str) -> (RawFd, libc::pid_t) {

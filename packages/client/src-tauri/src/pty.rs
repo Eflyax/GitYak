@@ -124,6 +124,26 @@ fn shell_command() -> CommandBuilder {
     }
 }
 
+/// Whether a variable is kept out of the shell's environment. The desktop app sets none of these
+/// itself, but a GitYak server or worker started from a terminal would pass them on. Same rule as
+/// `isPtyStrippedEnv` in packages/protocol/src/index.ts and `is_stripped_env` in the Rust worker's
+/// commands/pty.rs; change all three together.
+fn is_stripped_env(name: &str) -> bool {
+    name == "PORT" || name == "ONESHOT" || name.starts_with("GITYAK_")
+}
+
+/// Removes every variable `is_stripped_env` names from the environment `command` would pass on.
+fn strip_env(command: &mut CommandBuilder) {
+    let stripped: Vec<std::ffi::OsString> = std::env::vars_os()
+        .map(|(name, _)| name)
+        .chain(command.iter_full_env_as_str().map(|(name, _)| std::ffi::OsString::from(name)))
+        .filter(|name| name.to_str().is_some_and(is_stripped_env))
+        .collect();
+    for name in stripped {
+        command.env_remove(name);
+    }
+}
+
 /// The `ptyExit` code: the exit status, or None when a signal ended the shell.
 fn exit_code(status: &ExitStatus) -> Option<i32> {
     match status.signal() {
@@ -148,6 +168,7 @@ pub fn spawn(
         return Err(format!("Repository path does not exist: {}", cwd.display()));
     }
     let mut command = shell_command();
+    strip_env(&mut command);
     command.cwd(cwd);
     spawn_with(state, command, cols, rows, sink)
 }
@@ -592,6 +613,20 @@ mod tests {
             }
         }
         (events, false)
+    }
+
+    #[test]
+    fn the_shell_env_drops_the_server_settings() {
+        let mut command = CommandBuilder::new("/bin/sh");
+        for (name, value) in [("PORT", "0"), ("ONESHOT", "1"), ("GITYAK_TOKEN", "secret"), ("SSH_AUTH_SOCK", "/agent"), ("PATH", "/bin")] {
+            command.env(name, value);
+        }
+        strip_env(&mut command);
+        for name in ["PORT", "ONESHOT", "GITYAK_TOKEN"] {
+            assert_eq!(command.get_env(name), None, "{name} must be stripped");
+        }
+        assert_eq!(command.get_env("SSH_AUTH_SOCK"), Some(std::ffi::OsStr::new("/agent")));
+        assert_eq!(command.get_env("PATH"), Some(std::ffi::OsStr::new("/bin")));
     }
 
     #[test]
