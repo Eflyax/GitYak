@@ -37,19 +37,54 @@ export class TerminalSession {
 	private ptyId: string | null = null;
 	private unsubscribes: Array<() => void> = [];
 	private surfaceWired = false;
+	private opening: Promise<void> | null = null;
+	private generation = 0;
 
 	constructor(
 		private readonly surface: ITerminalSurface,
 		private readonly transport: ITerminalTransport,
 	) {}
 
-	async open(repoPath: string): Promise<void> {
+	/**
+	 * Serialized: while a spawn is pending the same promise is returned, and while a pty is live
+	 * (open/minimized) it is a no-op, so a second call can never orphan a pty or double-subscribe.
+	 */
+	open(repoPath: string): Promise<void> {
+		if (this.opening) {
+			return this.opening;
+		}
+
+		if (this.state.value !== 'closed' && this.state.value !== 'exited') {
+			return Promise.resolve();
+		}
+
+		const token = ++this.generation;
+		const pending = this.spawn(repoPath, token).finally(() => {
+			if (this.opening === pending) {
+				this.opening = null;
+			}
+		});
+
+		this.opening = pending;
+
+		return pending;
+	}
+
+	private async spawn(repoPath: string, token: number): Promise<void> {
 		const result = await this.transport.call(ENetworkCommand.PtySpawn, {
 			repo_path: repoPath,
 			cols: this.surface.cols,
 			rows: this.surface.rows,
 		}) as IPtySpawnResult;
 
+		if (token !== this.generation) {
+			// close()/dispose() ran while the spawn was in flight: nobody owns this pty, so do not leak it.
+			void this.transport.call(ENetworkCommand.PtyKill, {pty_id: result.pty_id}).catch(() => undefined);
+
+			return;
+		}
+
+		this.unsubscribe();
 		this.ptyId = result.pty_id;
 		this.exitCode.value = null;
 		this.exitMessage.value = null;
@@ -80,6 +115,8 @@ export class TerminalSession {
 			ptyId = this.ptyId,
 			alive = this.state.value === 'open' || this.state.value === 'minimized';
 
+		this.generation++;
+		this.opening = null;
 		this.unsubscribe();
 		this.ptyId = null;
 		this.state.value = 'closed';
@@ -89,8 +126,12 @@ export class TerminalSession {
 		}
 	}
 
+	/** Only acts from 'exited' (the pty is already gone); from any other state it is a no-op rather than killing a live shell. */
 	async restart(repoPath: string): Promise<void> {
-		this.unsubscribe();
+		if (this.state.value !== 'exited') {
+			return;
+		}
+
 		this.surface.clear();
 		await this.open(repoPath);
 	}
@@ -126,7 +167,7 @@ export class TerminalSession {
 			this.surface.write(base64ToBytes(event.data));
 		} else if (isPtyExitEvent(event) && event.ptyId === this.ptyId) {
 			this.exitCode.value = event.code;
-			this.exitMessage.value = `Process exited with code ${event.code}`;
+			this.exitMessage.value = event.code === null ? 'Process ended by a signal' : `Process exited with code ${event.code}`;
 			this.ptyId = null;
 			this.state.value = 'exited';
 		}

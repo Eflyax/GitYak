@@ -160,4 +160,57 @@ describe('TerminalSession', () => {
 		expect(() => t.type('a')).not.toThrow();
 		await Promise.resolve();
 	});
+
+	const spawnCalls = () => t.transport.call.mock.calls.filter(([c]) => c === ENetworkCommand.PtySpawn);
+
+	it('dispose during a pending spawn kills the new pty and does not subscribe', async () => {
+		let resolve: (v: unknown) => void = () => {};
+		t.transport.call.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+		const opening = t.session.open('/repo');
+
+		t.session.dispose();
+		resolve({pty_id: 'late'});
+		await opening;
+
+		expect(t.transport.call).toHaveBeenCalledWith(ENetworkCommand.PtyKill, {pty_id: 'late'});
+		expect(t.transport.onEvent).not.toHaveBeenCalled();
+		expect(t.session.state.value).toBe('closed');
+	});
+
+	it('open twice while pending spawns once, and data is written once', async () => {
+		let resolve: (v: unknown) => void = () => {};
+		t.transport.call.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+		const first = t.session.open('/repo'), second = t.session.open('/repo');
+
+		resolve({pty_id: 'p1'});
+		await Promise.all([first, second]);
+		t.emit(data('p1', [65]));
+
+		expect(spawnCalls()).toHaveLength(1);
+		expect(t.transport.onEvent).toHaveBeenCalledTimes(1);
+		expect(t.writes).toEqual([[65]]);
+	});
+
+	it('open while open does not spawn again', async () => {
+		await t.session.open('/repo');
+		await t.session.open('/repo');
+
+		expect(spawnCalls()).toHaveLength(1);
+	});
+
+	it('restart while open is a no-op', async () => {
+		await t.session.open('/repo');
+		await t.session.restart('/repo');
+
+		expect(spawnCalls()).toHaveLength(1);
+		expect(t.surface.clear).not.toHaveBeenCalled();
+		expect(t.session.state.value).toBe('open');
+	});
+
+	it('ptyExit with null code says it was a signal', async () => {
+		await t.session.open('/repo');
+		t.emit(exit('p1', null));
+
+		expect(t.session.exitMessage.value).toBe('Process ended by a signal');
+	});
 });
