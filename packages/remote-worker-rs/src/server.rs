@@ -115,6 +115,7 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
 	// The socket starts unauthenticated. The only frame accepted before the client presents the
 	// session token is the auth frame; any command sent first is refused and the socket closed.
 	let mut authenticated = false;
+	let mut in_flight = tokio::task::JoinSet::new();
 
 	while let Some(Ok(msg)) = stream.next().await {
 		if let Message::Text(text) = msg {
@@ -141,8 +142,7 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
 			}
 
 			// Keystrokes and resizes, the busiest frames while a terminal is open, are answered
-			// here without awaiting or a second parse in dispatch. They still wait for a command
-			// already running in dispatch, which this loop awaits inline.
+			// right here: no task, no await, no second parse in dispatch.
 			if let Some(response) = crate::commands::pty::try_fast_path(&text, &state) {
 				if tx.send(response).is_err() {
 					break;
@@ -150,16 +150,25 @@ async fn handle_socket(socket: WebSocket, state: AppState) {
 				continue;
 			}
 
-			let response = crate::commands::dispatch(&text, &state, &tx).await;
-
-			if let Some(response) = response {
-				if tx.send(response).is_err() {
-					break;
+			// Every other command runs in its own task, so a slow one (a long git call) never
+			// holds up the frames behind it - keystrokes included. Responses carry their
+			// requestId, so finishing out of order is fine, as with the Bun server.
+			let (state, tx) = (state.clone(), tx.clone());
+			in_flight.spawn(async move {
+				if let Some(response) = crate::commands::dispatch(&text, &state, &tx).await {
+					let _ = tx.send(response);
 				}
-			}
+			});
+			while in_flight.try_join_next().is_some() {}
 		}
 	}
 
+	// Stopped once now, so the shells hang up without waiting for a slow command, and once more
+	// after the in-flight commands are done, in case one of them was a watchRepo or ptySpawn
+	// that started something after the first stop.
+	crate::commands::watch_repo::stop(&state);
+	crate::commands::pty::stop_all(&state);
+	while in_flight.join_next().await.is_some() {}
 	crate::commands::watch_repo::stop(&state);
 	crate::commands::pty::stop_all(&state);
 	drop(tx);

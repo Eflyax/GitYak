@@ -13,7 +13,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::io::RawFd;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -26,9 +26,10 @@ const DEFAULT_COLS: u16 = 80;
 const DEFAULT_ROWS: u16 = 24;
 const TERM_NAME: &str = "xterm-256color";
 const CHUNK: usize = 4096;
-/// How often an idle reader checks whether the shell has exited. A background job that keeps
-/// the terminal open would otherwise keep the read waiting long after the shell is gone.
-const POLL_MS: libc::c_int = 200;
+/// How often the reader checks whether the shell has exited, with or without output. A background
+/// job that keeps the terminal open (and maybe writing) would otherwise keep a dead shell unreaped.
+const EXIT_CHECK: Duration = Duration::from_millis(200);
+const POLL_MS: libc::c_int = EXIT_CHECK.as_millis() as libc::c_int;
 /// Output still buffered once the shell has exited is forwarded, but only this many chunks of it:
 /// a background job writing nonstop must not keep the session alive.
 const DRAIN_CHUNKS: usize = 64;
@@ -61,20 +62,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 	mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn dimension(value: Option<&Value>, fallback: u16) -> u16 {
-	match value.and_then(Value::as_u64) {
-		Some(n @ 1..=1000) => n as u16,
-		_ => fallback,
+fn dimension(req: &WsRequest, key: &str) -> Option<u16> {
+	match req.payload.get(key).and_then(Value::as_u64) {
+		Some(n @ 1..=1000) => Some(n as u16),
+		_ => None,
 	}
 }
 
-fn window(req: &WsRequest) -> libc::winsize {
-	libc::winsize {
-		ws_row: dimension(req.payload.get("rows"), DEFAULT_ROWS),
-		ws_col: dimension(req.payload.get("cols"), DEFAULT_COLS),
-		ws_xpixel: 0,
-		ws_ypixel: 0,
-	}
+fn winsize(cols: u16, rows: u16) -> libc::winsize {
+	libc::winsize { ws_row: rows, ws_col: cols, ws_xpixel: 0, ws_ypixel: 0 }
 }
 
 fn pty_id(req: &WsRequest) -> Option<&str> {
@@ -144,14 +140,29 @@ fn fork_shell(cwd: &Path, mut size: libc::winsize) -> Result<(RawFd, libc::pid_t
 
 	// CLOEXEC keeps the master out of every git the worker spawns, where it would hold the
 	// terminal open; when the worker itself exits the kernel closes it and hangs the shell up.
-	// Non-blocking so a write to a shell that stopped reading cannot wedge the socket.
-	unsafe {
-		libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
+	// Non-blocking so a write to a shell that stopped reading cannot wedge the socket. Without
+	// either the session would misbehave in ways that are hard to see, so it is refused instead.
+	let configured = unsafe {
 		let flags = libc::fcntl(master, libc::F_GETFL);
-		libc::fcntl(master, libc::F_SETFL, flags | libc::O_NONBLOCK);
+		libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC) == 0
+			&& flags >= 0
+			&& libc::fcntl(master, libc::F_SETFL, flags | libc::O_NONBLOCK) == 0
+	};
+	if !configured {
+		let e = std::io::Error::last_os_error();
+		abandon(master, pid, &Mutex::new(false));
+		return Err(format!("Failed to set up terminal: {e}"));
 	}
 
 	Ok((master, pid))
+}
+
+/// Ends a shell that no reader will ever own, because setup failed after the fork: SIGKILL (with
+/// the same not-yet-a-group fallback and reaped guard as every other signal), reap, close.
+fn abandon(master: RawFd, child: libc::pid_t, reaped: &Mutex<bool>) {
+	signal_group(child, reaped, libc::SIGKILL);
+	reap(child, reaped, true);
+	unsafe { libc::close(master) };
 }
 
 pub fn spawn(req: &WsRequest, state: &AppState, tx: &UnboundedSender<String>) -> String {
@@ -169,7 +180,11 @@ pub fn spawn(req: &WsRequest, state: &AppState, tx: &UnboundedSender<String>) ->
 		);
 	}
 
-	let (master, child) = match fork_shell(repo_path, window(req)) {
+	let size = winsize(
+		dimension(req, "cols").unwrap_or(DEFAULT_COLS),
+		dimension(req, "rows").unwrap_or(DEFAULT_ROWS),
+	);
+	let (master, child) = match fork_shell(repo_path, size) {
 		Ok(session) => session,
 		Err(e) => return protocol::error(request_id, &e),
 	};
@@ -184,17 +199,15 @@ pub fn spawn(req: &WsRequest, state: &AppState, tx: &UnboundedSender<String>) ->
 	);
 
 	let reader = {
-		let (id, ptys, tx) = (id.clone(), state.ptys.clone(), tx.clone());
+		let (id, ptys, tx, reaped) = (id.clone(), state.ptys.clone(), tx.clone(), reaped.clone());
 		std::thread::Builder::new().spawn(move || pump(&id, master, child, &reaped, &ptys, &tx))
 	};
 
 	if let Err(e) = reader {
 		lock(&state.ptys).remove(&id);
-		unsafe {
-			libc::kill(-child, libc::SIGKILL);
-			libc::waitpid(child, std::ptr::null_mut(), 0);
-			libc::close(master);
-		}
+		// The session's own reaped flag, so a SIGKILL fallback already started by a concurrent
+		// stop_all sees the reap and stands down.
+		abandon(master, child, &reaped);
 		return protocol::error(request_id, &format!("Failed to start terminal: {e}"));
 	}
 
@@ -269,6 +282,7 @@ fn reap(child: libc::pid_t, reaped: &Mutex<bool>, wait: bool) -> Option<Value> {
 /// ptyData, as both are sent from this one thread.
 fn pump(id: &str, master: RawFd, child: libc::pid_t, reaped: &Mutex<bool>, ptys: &PtyMap, tx: &UnboundedSender<String>) {
 	let mut buf = [0u8; CHUNK];
+	let mut checked = Instant::now();
 
 	let code = loop {
 		if ready(master, libc::POLLIN, POLL_MS) {
@@ -277,7 +291,14 @@ fn pump(id: &str, master: RawFd, child: libc::pid_t, reaped: &Mutex<bool>, ptys:
 				Chunk::Again => {}
 				Chunk::Closed => break reap(child, reaped, true),
 			}
-		} else if let Some(code) = reap(child, reaped, false) {
+			// Steady output must not postpone the exit check, or a background job writing more
+			// often than the poll timeout would keep a dead shell unreaped forever.
+			if checked.elapsed() < EXIT_CHECK {
+				continue;
+			}
+		}
+		checked = Instant::now();
+		if let Some(code) = reap(child, reaped, false) {
 			for _ in 0..DRAIN_CHUNKS {
 				if !ready(master, libc::POLLIN, 0) {
 					break;
@@ -355,11 +376,13 @@ pub fn write(req: &WsRequest, state: &AppState) -> String {
 }
 
 pub fn resize(req: &WsRequest, state: &AppState) -> String {
+	// A size out of range is ignored rather than replaced by the defaults, which would visibly
+	// reflow a terminal the client meant to keep.
+	let size = dimension(req, "cols").zip(dimension(req, "rows"));
 	let ptys = lock(&state.ptys);
-	if let Some(handle) = live(&ptys, req) {
+	if let (Some((cols, rows)), Some(handle)) = (size, live(&ptys, req)) {
 		// The kernel delivers SIGWINCH to the foreground job itself.
-		let size = window(req);
-		unsafe { libc::ioctl(handle.master, libc::TIOCSWINSZ, &size) };
+		unsafe { libc::ioctl(handle.master, libc::TIOCSWINSZ, &winsize(cols, rows)) };
 	}
 
 	protocol::success_no_data(&req.request_id)
@@ -547,6 +570,45 @@ mod tests {
 	}
 
 	#[test]
+	fn a_shell_is_reaped_even_while_a_background_job_keeps_writing() {
+		let state = state();
+		let (pty_id, mut rx) = spawn_shell(&state);
+
+		// The job outlives the shell in its own process group, holding the terminal open and
+		// writing more often than the reader's idle timeout.
+		send_input(&state, &pty_id, "while :; do echo x; sleep 0.05; done &\necho job=$!\n");
+		let mut seen = String::new();
+		let mut job: libc::pid_t = 0;
+		collect_until(&mut rx, Duration::from_secs(5), |f| {
+			seen += &output_of(std::slice::from_ref(f));
+			job = seen
+				.match_indices("job=")
+				.find_map(|(at, _)| {
+					let digits: String = seen[at + 4..].chars().take_while(char::is_ascii_digit).collect();
+					let rest = &seen[at + 4 + digits.len()..];
+					(!digits.is_empty() && rest.starts_with(['\r', '\n'])).then(|| digits.parse().unwrap())
+				})
+				.unwrap_or(0);
+			job != 0
+		});
+		assert_ne!(job, 0, "{seen}");
+
+		send_input(&state, &pty_id, "exit\n");
+		let (frames, exited) = collect_until(&mut rx, Duration::from_secs(3), |f| f["event"] == "ptyExit");
+		let registered = !state.ptys.lock().unwrap().is_empty();
+
+		// The job ignores the hangup of a terminal it only writes to, so end it before asserting.
+		unsafe {
+			if libc::kill(-job, libc::SIGKILL) != 0 {
+				libc::kill(job, libc::SIGKILL);
+			}
+		}
+
+		assert!(exited, "no ptyExit within 3 s; last frames: {:?}", frames.iter().rev().take(3).collect::<Vec<_>>());
+		assert!(!registered, "the session (and so its master) is retired");
+	}
+
+	#[test]
 	fn the_master_is_close_on_exec_and_non_blocking() {
 		let state = state();
 		let (pty_id, _rx) = spawn_shell(&state);
@@ -636,6 +698,14 @@ mod tests {
 		let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
 		assert_eq!(unsafe { libc::ioctl(master, libc::TIOCGWINSZ, &mut ws) }, 0);
 		assert_eq!((ws.ws_col, ws.ws_row), (132, 43));
+
+		let response = resize(
+			&request(serde_json::json!({"requestId": "r", "command": "ptyResize", "pty_id": pty_id, "cols": 0, "rows": 5000})),
+			&state,
+		);
+		assert_eq!(response, protocol::success_no_data("r"));
+		assert_eq!(unsafe { libc::ioctl(master, libc::TIOCGWINSZ, &mut ws) }, 0);
+		assert_eq!((ws.ws_col, ws.ws_row), (132, 43), "an out-of-range size leaves the terminal alone");
 
 		stop_all(&state);
 	}
