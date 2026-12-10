@@ -7,6 +7,9 @@ import {base64ToBytes, bytesToBase64} from '@/domain/services/base64';
 /** Command id of the toggle shortcut; lives here (DOM-free) so the keyboard handler can import it without a cycle. */
 export const TERMINAL_COMMAND_ID = 'toggle-terminal';
 
+/** Frames kept for a pty whose id is not known yet; a shell's first prompt fits in a handful. */
+const EARLY_FRAME_LIMIT = 256;
+
 export type TTerminalState = 'closed' | 'open' | 'minimized' | 'exited';
 
 export interface ITerminalSurface {
@@ -39,6 +42,8 @@ export class TerminalSession {
 	private surfaceWired = false;
 	private opening: Promise<void> | null = null;
 	private generation = 0;
+	/** Pty frames that arrived while a spawn was in flight, before its id was known; null otherwise. */
+	private early: Array<IWsEvent> | null = null;
 
 	constructor(
 		private readonly surface: ITerminalSurface,
@@ -70,31 +75,52 @@ export class TerminalSession {
 		return pending;
 	}
 
+	// Subscribed before the spawn: a backend may push the shell's first output (or, if it could
+	// not exec, its ptyExit) ahead of the spawn's answer. Those frames are held until the id is
+	// known, then the ones for this pty are replayed and the rest dropped.
 	private async spawn(repoPath: string, token: number): Promise<void> {
-		const result = await this.transport.call(ENetworkCommand.PtySpawn, {
-			repo_path: repoPath,
-			cols: this.surface.cols,
-			rows: this.surface.rows,
-		}) as IPtySpawnResult;
+		this.unsubscribe();
+		this.early = [];
+		this.unsubscribes = [this.transport.onEvent(e => this.handleEvent(e))];
+
+		let result: IPtySpawnResult;
+
+		try {
+			result = await this.transport.call(ENetworkCommand.PtySpawn, {
+				repo_path: repoPath,
+				cols: this.surface.cols,
+				rows: this.surface.rows,
+			}) as IPtySpawnResult;
+		}
+		catch (err: unknown) {
+			if (token === this.generation) {
+				this.unsubscribe();
+				this.early = null;
+			}
+
+			throw err;
+		}
 
 		if (token !== this.generation) {
-			// close()/dispose() ran while the spawn was in flight: nobody owns this pty, so do not leak it.
+			// close()/dispose() ran while the spawn was in flight (and already unsubscribed and
+			// dropped what was held): nobody owns this pty, so do not leak it.
 			void this.transport.call(ENetworkCommand.PtyKill, {pty_id: result.pty_id}).catch(() => undefined);
 
 			return;
 		}
 
-		this.unsubscribe();
+		const early = this.early ?? [];
+
+		this.early = null;
 		this.ptyId = result.pty_id;
 		this.exitCode.value = null;
 		this.exitMessage.value = null;
-		this.unsubscribes = [
-			this.transport.onEvent(e => this.handleEvent(e)),
-			this.transport.onReconnect(() => this.handleReconnect()),
-		];
+		this.unsubscribes.push(this.transport.onReconnect(() => this.handleReconnect()));
 		this.wireSurface();
 		this.state.value = 'open';
 		this.surface.focus();
+		// After 'open', so a replayed ptyExit leaves the session exited.
+		early.forEach(e => this.handleEvent(e));
 	}
 
 	minimize(): void {
@@ -117,6 +143,7 @@ export class TerminalSession {
 
 		this.generation++;
 		this.opening = null;
+		this.early = null;
 		this.unsubscribe();
 		this.ptyId = null;
 		this.state.value = 'closed';
@@ -138,6 +165,28 @@ export class TerminalSession {
 
 	dispose(): void {
 		void this.close();
+	}
+
+	/**
+	 * The connection this session talks over was replaced by another one, and closing it ends
+	 * the shell. A live (or still spawning) session shows `message` and offers a restart; a
+	 * closed or exited one is left as it is. Nothing is sent: the old connection is going away.
+	 */
+	detach(message: string): void {
+		const live = this.opening !== null || this.state.value === 'open' || this.state.value === 'minimized';
+
+		if (!live) {
+			return;
+		}
+
+		this.generation++;
+		this.opening = null;
+		this.early = null;
+		this.unsubscribe();
+		this.ptyId = null;
+		this.exitCode.value = null;
+		this.exitMessage.value = message;
+		this.state.value = 'exited';
 	}
 
 	// xterm callbacks cannot be removed, so they are registered once and check the live ptyId.
@@ -163,6 +212,14 @@ export class TerminalSession {
 	}
 
 	private handleEvent(event: IWsEvent): void {
+		if (this.early) {
+			if ((isPtyDataEvent(event) || isPtyExitEvent(event)) && this.early.length < EARLY_FRAME_LIMIT) {
+				this.early.push(event);
+			}
+
+			return;
+		}
+
 		if (isPtyDataEvent(event) && event.ptyId === this.ptyId) {
 			this.surface.write(base64ToBytes(event.data));
 		}
@@ -175,10 +232,7 @@ export class TerminalSession {
 	}
 
 	private handleReconnect(): void {
-		this.ptyId = null;
-		this.exitCode.value = null;
-		this.exitMessage.value = 'Terminal closed (connection was lost)';
-		this.state.value = 'exited';
+		this.detach('Terminal closed (connection was lost)');
 	}
 
 	private unsubscribe(): void {

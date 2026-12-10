@@ -163,18 +163,122 @@ describe('TerminalSession', () => {
 
 	const spawnCalls = () => t.transport.call.mock.calls.filter(([c]) => c === ENetworkCommand.PtySpawn);
 
-	it('dispose during a pending spawn kills the new pty and does not subscribe', async () => {
+	it('dispose during a pending spawn kills the new pty, unsubscribes and drops held frames', async () => {
 		let resolve: (v: unknown) => void = () => {};
 		t.transport.call.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
 		const opening = t.session.open('/repo');
 
+		t.emit(data('late', [65]));
 		t.session.dispose();
 		resolve({pty_id: 'late'});
 		await opening;
 
 		expect(t.transport.call).toHaveBeenCalledWith(ENetworkCommand.PtyKill, {pty_id: 'late'});
-		expect(t.transport.onEvent).not.toHaveBeenCalled();
+		expect(t.unsubEvent).toHaveBeenCalled();
+		expect(t.transport.onReconnect).not.toHaveBeenCalled();
+		expect(t.writes).toEqual([]);
 		expect(t.session.state.value).toBe('closed');
+	});
+
+	// The spawn is held open so frames can arrive before its answer, as they may from a backend.
+	function pendingSpawn() {
+		let resolve: (v: unknown) => void = () => {};
+		t.transport.call.mockImplementationOnce(() => new Promise(r => { resolve = r; }));
+		const opening = t.session.open('/repo');
+
+		return {opening, resolve: (ptyId: string) => resolve({pty_id: ptyId})};
+	}
+
+	it('output that arrives before the spawn answers is written in order, other ptys dropped', async () => {
+		const spawn = pendingSpawn();
+
+		t.emit(data('p1', [0xC3]));
+		t.emit(data('other', [1]));
+		t.emit(data('p1', [0xA9]));
+		spawn.resolve('p1');
+		await spawn.opening;
+		t.emit(data('p1', [66]));
+
+		expect(t.writes).toEqual([[0xC3], [0xA9], [66]]);
+		expect(t.session.state.value).toBe('open');
+	});
+
+	it('a ptyExit before the spawn answers leaves the session exited', async () => {
+		const spawn = pendingSpawn();
+
+		t.emit(data('p1', [69]));
+		t.emit(exit('p1', 127));
+		spawn.resolve('p1');
+		await spawn.opening;
+
+		expect(t.writes).toEqual([[69]]);
+		expect(t.session.state.value).toBe('exited');
+		expect(t.session.exitMessage.value).toBe('Process exited with code 127');
+	});
+
+	it('holds a bounded number of early frames', async () => {
+		const spawn = pendingSpawn();
+
+		for (let i = 0; i < 300; i++) {
+			t.emit(data('p1', [i % 256]));
+		}
+
+		spawn.resolve('p1');
+		await spawn.opening;
+
+		expect(t.writes).toHaveLength(256);
+		expect(t.writes[255]).toEqual([255]);
+	});
+
+	it('a failed spawn unsubscribes and drops held frames', async () => {
+		let reject: (e: Error) => void = () => {};
+		t.transport.call.mockImplementationOnce(() => new Promise((_, r) => { reject = r; }));
+		const opening = t.session.open('/repo');
+
+		t.emit(data('p1', [65]));
+		reject(new Error('nope'));
+
+		await expect(opening).rejects.toThrow('nope');
+		expect(t.unsubEvent).toHaveBeenCalled();
+		expect(t.session.state.value).toBe('closed');
+	});
+
+	it('detach ends a live session with the reason, unsubscribes and stops writing', async () => {
+		await t.session.open('/repo');
+		t.transport.call.mockClear();
+		t.session.detach('Terminal closed (connection was replaced)');
+		t.type('x');
+		t.emit(data('p1', [65]));
+
+		expect(t.session.state.value).toBe('exited');
+		expect(t.session.exitMessage.value).toBe('Terminal closed (connection was replaced)');
+		expect(t.unsubEvent).toHaveBeenCalled();
+		expect(t.unsubReconnect).toHaveBeenCalled();
+		expect(t.transport.call).not.toHaveBeenCalled();
+		expect(t.writes).toEqual([]);
+	});
+
+	it('detach during a pending spawn kills the late pty and shows the reason', async () => {
+		const spawn = pendingSpawn();
+
+		t.session.detach('gone');
+		spawn.resolve('late');
+		await spawn.opening;
+
+		expect(t.transport.call).toHaveBeenCalledWith(ENetworkCommand.PtyKill, {pty_id: 'late'});
+		expect(t.session.state.value).toBe('exited');
+		expect(t.session.exitMessage.value).toBe('gone');
+	});
+
+	it('detach leaves a closed or exited session as it is', async () => {
+		t.session.detach('gone');
+		expect(t.session.state.value).toBe('closed');
+
+		await t.session.open('/repo');
+		t.emit(exit('p1', 0));
+		t.session.detach('gone');
+
+		expect(t.session.exitMessage.value).toBe('Process exited with code 0');
 	});
 
 	it('open twice while pending spawns once, and data is written once', async () => {

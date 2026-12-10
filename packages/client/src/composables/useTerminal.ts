@@ -1,11 +1,12 @@
-import {computed, readonly, ref, watch} from 'vue';
+import {computed, ref, shallowRef, toRaw, watch} from 'vue';
 import type {ComputedRef, Ref} from 'vue';
 import {Terminal} from '@xterm/xterm';
 import {FitAddon} from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import {TerminalSession, TERMINAL_COMMAND_ID} from '@/composables/terminal/TerminalSession';
-import type {ITerminalSurface, TTerminalState} from '@/composables/terminal/TerminalSession';
+import type {ITerminalSurface, ITerminalTransport, TTerminalState} from '@/composables/terminal/TerminalSession';
 import {buildTerminalTheme} from '@/domain/services/terminalTheme';
+import type {ITransportClient} from '@/infrastructure/ITransportClient';
 import {useWebSocket} from '@/composables/useWebSocket';
 import {useProject} from '@/composables/useProject';
 import {useTheme} from '@/composables/useTheme';
@@ -73,7 +74,11 @@ container.className = 'terminal-xterm';
 
 let
 	terminal: Terminal | null = null,
-	fitAddon: FitAddon | null = null;
+	fitAddon: FitAddon | null = null,
+	// Input and resizes go to the newest session only; an older one (of a replaced connection)
+	// holds no shell any more.
+	dataListener: ((text: string) => void) | null = null,
+	resizeListener: ((size: {cols: number; rows: number}) => void) | null = null;
 
 function ensureTerminal(): Terminal {
 	if (!terminal) {
@@ -83,6 +88,8 @@ function ensureTerminal(): Terminal {
 		// xterm would otherwise eat the toggle chord as shell input and stop it reaching the
 		// document handler, leaving no way to hide the terminal from the keyboard.
 		terminal.attachCustomKeyEventHandler(event => !(event.ctrlKey && event.code === 'Backquote'));
+		terminal.onData(text => dataListener?.(text));
+		terminal.onResize(size => resizeListener?.(size));
 		terminal.open(container);
 	}
 
@@ -96,13 +103,65 @@ const surface: ITerminalSurface = {
 	write: bytes => { ensureTerminal().write(bytes); },
 	clear: () => { terminal?.reset(); },
 	focus: () => { terminal?.focus(); },
-	onData: cb => { ensureTerminal().onData(cb); },
-	onResize: cb => { ensureTerminal().onResize(cb); },
+	onData: cb => { ensureTerminal(); dataListener = cb; },
+	onResize: cb => { ensureTerminal(); resizeListener = cb; },
 };
 
 const ws = useWebSocket();
-const session = new TerminalSession(surface, {call: ws.call, onEvent: ws.onEvent, onReconnect: ws.onReconnect});
 const {currentProject} = useProject();
+
+/** The connection's own object; the ref hands out a reactive proxy of it. */
+function currentClient(): ITransportClient | null {
+	const client = ws.client.value;
+
+	return client ? toRaw(client) as ITransportClient : null;
+}
+
+// A session talks over the connection that was open when it was made, never over whatever is
+// open by the time it sends: a shell lives and dies with its connection, so keystrokes sent
+// over a newer one would reach nothing.
+function transportOf(client: ITransportClient | null): ITerminalTransport {
+	return {
+		call: client ? client.call.bind(client) : () => Promise.reject(new Error('Not connected')),
+		onEvent: cb => client?.onEvent?.(cb) ?? (() => {}),
+		onReconnect: cb => client?.onReconnect?.(cb) ?? (() => {}),
+	};
+}
+
+interface IBoundSession {
+	client: ITransportClient | null;
+	session: TerminalSession;
+}
+
+function bind(client: ITransportClient | null): IBoundSession {
+	return {client, session: new TerminalSession(surface, transportOf(client))};
+}
+
+const bound = shallowRef<IBoundSession>(bind(currentClient()));
+const state = computed(() => bound.value.session.state.value);
+const exitMessage = computed(() => bound.value.session.exitMessage.value);
+
+/** The session for the open connection; one bound to an older connection is dropped first. */
+function currentSession(): TerminalSession {
+	const client = currentClient();
+
+	if (bound.value.client !== client) {
+		bound.value.session.dispose();
+		bound.value = bind(client);
+	}
+
+	return bound.value.session;
+}
+
+// Opening the already open project again, or recovering a dead SSH tunnel, replaces the
+// connection without changing the project id, and closing the old one ends its shells. Sync, so
+// the panel says why before the old connection's own close (or a ptyExit it sends) can.
+watch(currentClient, client => {
+	if (client !== bound.value.client) {
+		bound.value.session.detach('Terminal closed (connection was replaced)');
+	}
+}, {flush: 'sync'});
+
 const {themeVersion} = useTheme();
 
 watch(themeVersion, () => {
@@ -114,7 +173,7 @@ watch(themeVersion, () => {
 // The shell runs in the previous repository and over its connection; a new project starts with
 // no terminal and an empty screen rather than inheriting either.
 watch(() => currentProject.value?.id, () => {
-	session.dispose();
+	bound.value.session.dispose();
 	terminal?.reset();
 });
 
@@ -127,16 +186,32 @@ function focus(): void {
 }
 
 function minimize(): void {
-	session.minimize();
+	bound.value.session.minimize();
 }
 
 function restore(): void {
-	session.restore();
+	bound.value.session.restore();
 }
 
 async function close(): Promise<void> {
-	await session.close();
+	await bound.value.session.close();
 	terminal?.reset();
+}
+
+/** Restart from 'exited'; a shell whose connection was replaced restarts over the new one. */
+async function restartSession(repoPath: string): Promise<void> {
+	const {client, session} = bound.value;
+
+	if (client === currentClient()) {
+		await session.restart(repoPath);
+
+		return;
+	}
+
+	if (session.state.value === 'exited') {
+		terminal?.reset();
+		await currentSession().open(repoPath);
+	}
 }
 
 /** Module-scope singleton; call inside setup, since spawn errors are reported through the caller's notifier. */
@@ -159,11 +234,11 @@ export function useTerminal(): IUseTerminal {
 		}
 	}
 
-	const open = (): Promise<void> => run(path => session.open(path));
-	const restart = (): Promise<void> => run(path => session.restart(path));
+	const open = (): Promise<void> => run(path => currentSession().open(path));
+	const restart = (): Promise<void> => run(restartSession);
 
 	async function toggle(): Promise<void> {
-		switch (session.state.value) {
+		switch (state.value) {
 			case 'open':
 				minimize();
 				break;
@@ -179,8 +254,8 @@ export function useTerminal(): IUseTerminal {
 	}
 
 	return {
-		state: readonly(session.state),
-		exitMessage: readonly(session.exitMessage),
+		state,
+		exitMessage,
 		available,
 		heightPercent,
 		container,
