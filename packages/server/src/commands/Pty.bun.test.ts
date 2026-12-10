@@ -77,10 +77,66 @@ describe.skipIf(process.platform === 'win32')('Pty live shell', () => {
 		spawn(ws, req('ptySpawn', {repo_path: tmpdir(), cols: 80, rows: 24}));
 		spawn(ws, req('ptySpawn', {repo_path: tmpdir(), cols: 80, rows: 24}));
 		stop(ws);
-		stop(ws);
-
 		await waitFor(ws, () => ws.frames.filter(f => f['event'] === 'ptyExit').length === 2);
+
+		const before = ws.frames.length;
+
+		stop(ws);
+		await Bun.sleep(100);
+		expect(ws.frames).toHaveLength(before);
 		expect(ws.frames.filter(f => f['event'] === 'ptyExit')).toHaveLength(2);
+	});
+
+	it('delivers trailing output before ptyExit', async () => {
+		const ws = fakeWs();
+
+		spawn(ws, req('ptySpawn', {repo_path: tmpdir(), cols: 80, rows: 24}));
+
+		const ptyId = (ws.frames[0] as {data: {pty_id: string}}).data.pty_id;
+
+		write(ws, req('ptyWrite', {pty_id: ptyId, data: b64('echo last-line-marker; exit\n')}));
+		await waitFor(ws, f => f['event'] === 'ptyExit');
+		await Bun.sleep(100);
+
+		const exitAt = ws.frames.findIndex(f => f['event'] === 'ptyExit');
+		const lastAt = ws.frames.findIndex(f => f['event'] === 'ptyData'
+			&& Buffer.from(f['data'] as string, 'base64').toString().includes('last-line-marker'));
+
+		expect(lastAt).toBeGreaterThan(-1);
+		expect(lastAt).toBeLessThan(exitAt);
+		expect(ws.frames.slice(exitAt + 1).filter(f => f['event'] === 'ptyData')).toHaveLength(0);
+	});
+
+	it('write and resize right after kill succeed without throwing', async () => {
+		const ws = fakeWs();
+
+		spawn(ws, req('ptySpawn', {repo_path: tmpdir(), cols: 80, rows: 24}));
+
+		const ptyId = (ws.frames[0] as {data: {pty_id: string}}).data.pty_id;
+
+		kill(ws, req('ptyKill', {pty_id: ptyId}));
+		write(ws, req('ptyWrite', {pty_id: ptyId, data: b64('x')}));
+		resize(ws, req('ptyResize', {pty_id: ptyId, cols: 90, rows: 20}));
+
+		expect(ws.frames.slice(1).map(f => f['status'])).toEqual(['success', 'success', 'success']);
+		await waitFor(ws, f => f['event'] === 'ptyExit');
+	});
+
+	it('a throwing send does not leak the session or reject unhandled', async () => {
+		let dead = false;
+		const ws = {frames: [] as Array<Frame>, send(msg: string) {
+			if (dead) {
+				throw new Error('closed');
+			}
+
+			this.frames.push(JSON.parse(msg));
+		}};
+
+		spawn(ws, req('ptySpawn', {repo_path: tmpdir(), cols: 80, rows: 24}));
+		dead = true;
+		stop(ws);
+		await Bun.sleep(700);
+		stop(ws);
 	});
 
 	it('kill ends one pty, a second kill is still success', async () => {
