@@ -86,6 +86,17 @@ export type TLineDirection = 'forward' | 'reverse';
 
 const HUNK_HEADER_TAIL = / @@(.*)$/;
 
+/** Which sides of the file a body line belongs to: context to both, `-` to the old, `+` to the new. */
+type TSides = 'both' | 'old' | 'new';
+
+function sidesOf(kind: string | undefined): TSides {
+	return kind === '-' ? 'old' : kind === '+' ? 'new' : 'both';
+}
+
+function overlaps(a: TSides, b: TSides): boolean {
+	return a === 'both' || b === 'both' || a === b;
+}
+
 /**
  * Re-emits one hunk with only the lines at the `keep` indexes (into `hunk.lines`) as changes.
  * The changes left out must not take part in the apply, so they are rewritten by what the
@@ -94,8 +105,10 @@ const HUNK_HEADER_TAIL = / @@(.*)$/;
  * the other way round. The `@@` counts are recomputed, the file header is reused unchanged.
  *
  * A `\ No newline at end of file` marker belongs to the line before it and shares its fate.
- * Returns null when no change remains, or when a marker would end up after a context line
- * that is not the last line of the hunk - git would reject such a patch.
+ * It ends the side(s) that line is on: a `-` line the old side, a `+` line the new side, a
+ * context line both. Returns null when no change remains, or when a later line would still
+ * add to a side the marker ended. git does not reject such a patch - it glues that line onto
+ * the one without a newline (`b` + `c` -> `bc`) and silently corrupts the index.
  */
 export function buildLinePatch(
 	patch: IFilePatch,
@@ -111,64 +124,52 @@ export function buildLinePatch(
 		oldCount = 0,
 		newCount = 0,
 		hasChange = false,
-		// Whether the line a following marker would belong to survived, and as what.
-		previousKind: 'context' | 'change' | 'dropped' = 'dropped',
-		contextMarkerAt = -1;
+		// The sides of the last line emitted, null when that line was dropped.
+		previous: TSides | null = null,
+		// The sides a marker has ended so far.
+		closed: TSides | null = null;
 
-	hunk.lines.forEach((line, index) => {
+	for (const [index, line] of hunk.lines.entries()) {
 		const kind = line[0];
 
 		if (kind === '\\') {
-			if (previousKind === 'dropped') {
-				return;
+			if (previous !== null) {
+				lines.push(line);
+				closed = closed === null || closed === previous ? previous : 'both';
 			}
 
-			lines.push(line);
-
-			if (previousKind === 'context') {
-				contextMarkerAt = lines.length - 1;
-			}
-
-			return;
+			continue;
 		}
 
-		if (kind === ' ') {
-			lines.push(line);
-			oldCount++;
-			newCount++;
-			previousKind = 'context';
+		const chosen = keep.has(index) && (kind === '-' || kind === '+');
 
-			return;
+		// What the line becomes: kept verbatim, turned into context, or dropped.
+		const [text, sides]: [string, TSides] | [null, null] = kind === ' '
+			? [line, 'both']
+			: chosen
+				? [line, sidesOf(kind)]
+				: kind === unchosen
+					? [' ' + line.slice(1), 'both']
+					: [null, null];
+
+		previous = sides;
+
+		if (text === null || sides === null) {
+			continue;
 		}
 
-		if (keep.has(index)) {
-			lines.push(line);
-			kind === '-' ? oldCount++ : newCount++;
-			hasChange = true;
-			previousKind = 'change';
-
-			return;
+		if (closed !== null && overlaps(closed, sides)) {
+			return null;
 		}
 
-		if (kind === unchosen) {
-			lines.push(' ' + line.slice(1));
-			oldCount++;
-			newCount++;
-			previousKind = 'context';
+		lines.push(text);
+		hasChange ||= chosen;
 
-			return;
-		}
-
-		previousKind = 'dropped';
-	});
-
-	if (!hasChange) {
-		return null;
+		if (sides !== 'new') oldCount++;
+		if (sides !== 'old') newCount++;
 	}
 
-	// A marker may only close the hunk: anything after it would be appended to a line that
-	// is declared to have no newline.
-	if (contextMarkerAt !== -1 && contextMarkerAt !== lines.length - 1) {
+	if (!hasChange) {
 		return null;
 	}
 
@@ -193,22 +194,76 @@ export interface ILineTarget {
  * its editor line number. Context lines advance both sides, a removal only the old one, an
  * addition only the new one, and `\ No newline` markers neither.
  *
- * Only lines that can be staged on their own are listed - those for which `buildLinePatch`
- * yields a patch. A new or deleted file (`/dev/null` on either side) has nothing to pick
- * from: its hunk is all-or-nothing, so no targets are returned.
+ * Only lines that can be staged on their own are listed - exactly those for which
+ * `buildLinePatch` with that one index yields a patch. That is decided here from the indexes,
+ * without building the patches: only a marker can make a single line unsafe, so a hunk
+ * without one lists every change, and the cost is one pass per marker.
+ *
+ * A new or deleted file (`/dev/null` on either side) has nothing to pick from: its hunk is
+ * all-or-nothing, so no targets are returned.
  */
 export function lineTargets(patch: IFilePatch, hunk: IHunk, direction: TLineDirection): Array<ILineTarget> {
 	if (patch.header.some(line => line === '--- /dev/null' || line === '+++ /dev/null')) {
 		return [];
 	}
 
-	const targets: Array<ILineTarget> = [];
+	const
+		lines = hunk.lines,
+		unchosen = direction === 'forward' ? '-' : '+',
+		// Per marker: the line it belongs to, and how many lines after it become context
+		// whenever they are not the chosen one (context lines and unchosen changes).
+		markers: Array<{at: number; owner: number; contextAfter: number}> = [],
+		targets: Array<ILineTarget> = [];
+
+	let
+		owner = -1,
+		contextBefore = 0;
+
+	lines.forEach((line, index) => {
+		const kind = line[0];
+
+		if (kind === '\\') {
+			markers.push({at: index, owner, contextAfter: contextBefore});
+		}
+		else {
+			owner = index;
+
+			if (kind === ' ' || kind === unchosen) contextBefore++;
+		}
+	});
+
+	for (const marker of markers) {
+		marker.contextAfter = contextBefore - marker.contextAfter;
+	}
+
+	/**
+	 * buildLinePatch's marker rule for the one chosen line. A marker whose line survives ends
+	 * the side(s) of that line: both for a line that stays (or becomes) context, the chosen
+	 * line's own side when it is the chosen line. The patch is unsafe when any line survives
+	 * after such a marker: one turned into context touches both sides, and the chosen line
+	 * after a both-sides marker does too.
+	 */
+	function isSafe(chosen: number): boolean {
+		for (const {at, owner, contextAfter} of markers) {
+			if (owner < 0) continue;
+
+			const ownerKind = lines[owner]![0];
+
+			if (owner !== chosen && ownerKind !== ' ' && ownerKind !== unchosen) continue;
+
+			if (contextAfter > 0 || chosen > at) {
+				return false;
+			}
+		}
+
+		return true;
+	}
 
 	let
 		oldLine = hunk.oldStart,
 		newLine = hunk.newStart;
 
-	hunk.lines.forEach((line, index) => {
+	lines.forEach((line, index) => {
 		const kind = line[0];
 
 		if (kind === ' ') {
@@ -226,7 +281,7 @@ export function lineTargets(patch: IFilePatch, hunk: IHunk, direction: TLineDire
 			side = kind === '-' ? 'original' : 'modified',
 			editorLine = kind === '-' ? oldLine++ : newLine++;
 
-		if (buildLinePatch(patch, hunk, new Set([index]), direction) !== null) {
+		if (isSafe(index)) {
 			targets.push({index, side, line: editorLine});
 		}
 	});
