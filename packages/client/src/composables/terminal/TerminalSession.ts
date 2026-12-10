@@ -165,7 +165,8 @@ export class TerminalSession {
 	private handleEvent(event: IWsEvent): void {
 		if (isPtyDataEvent(event) && event.ptyId === this.ptyId) {
 			this.surface.write(base64ToBytes(event.data));
-		} else if (isPtyExitEvent(event) && event.ptyId === this.ptyId) {
+		}
+		else if (isPtyExitEvent(event) && event.ptyId === this.ptyId) {
 			this.exitCode.value = event.code;
 			this.exitMessage.value = event.code === null ? 'Process ended by a signal' : `Process exited with code ${event.code}`;
 			this.ptyId = null;
