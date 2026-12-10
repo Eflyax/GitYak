@@ -16,6 +16,7 @@ const panelText = (page: Page) => () => page.locator('.terminal-panel').innerTex
 async function waitForShell(page: Page, marker: string): Promise<void> {
 	await expect.poll(async () => {
 		await page.keyboard.type(`echo ${marker}\n`);
+		// >= 3 occurrences: two typed commands plus at least one echoed output, i.e. the shell has really answered (not just echoed input).
 		return (await page.locator('.terminal-panel').innerText()).split(marker).length - 1;
 	}, {timeout: T, intervals: [500, 1000]}).toBeGreaterThanOrEqual(3);
 }
@@ -79,9 +80,7 @@ test('exit shows restart', async ({page}) => {
 	await byTestId(page, 'terminal-restart-btn').click();
 	await expect(byTestId(page, 'terminal-restart-btn')).toBeHidden({timeout: T});
 	await page.locator('.terminal-panel .xterm').click();
-	await page.keyboard.type('echo again\n');
-	await expect.poll(async () => (await panelText(page)()).split('again').length - 1, {timeout: T})
-		.toBeGreaterThanOrEqual(2);
+	await waitForShell(page, 'again-marker');
 });
 
 test('shortcuts stay inside the terminal', async ({page}) => {
@@ -94,7 +93,11 @@ test('shortcuts stay inside the terminal', async ({page}) => {
 	await openTerminal(page);
 	await waitForShell(page, 'focus-marker');
 	await page.keyboard.press('Meta+Shift+KeyP');
-	await expect(byTestId(page, 'command-palette')).toBeHidden({timeout: 2_000});
+	// The terminal kept the input (the palette did not take focus), then the palette is still absent.
+	await page.keyboard.type('echo after-palette\n');
+	await expect.poll(async () => (await panelText(page)()).split('after-palette').length - 1, {timeout: T})
+		.toBeGreaterThanOrEqual(2);
+	await expect(byTestId(page, 'command-palette')).toBeHidden();
 
 	await page.keyboard.press('Control+Backquote');
 	await expect(page.locator('.terminal-panel')).toBeHidden({timeout: T});
