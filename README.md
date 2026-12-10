@@ -24,6 +24,14 @@ Like many of you, I love the visual workflow of tools like GitKraken. But I face
 Enough was enough. I decided to stop waiting and start building. This project is the result-a modern, web-based Git GUI designed from the ground up to handle both local and remote repositories seamlessly.
 
 
+Built-in terminal
+---------------
+
+GitYak has a terminal panel (toolbar button or Ctrl+`) that opens your login shell in the repository. In the desktop app and for SSH projects it works out of the box: the shell runs where the repository lives.
+
+When GitYak runs through the standalone server in a browser, the terminal is off by default, because anyone with the server token would get a full shell on that machine. Start the server with `GITYAK_TERMINAL=1` to enable it.
+
+
 Releasing
 ---------------
 

@@ -112,7 +112,7 @@ export const CATEGORIES: ReadonlyArray<ICategory> = [
 				yes('gitExtensionsThemes'),
 			)},
 			{label: 'Built-in terminal', cells: cells(
-				planned(), yes(), yes(), no('towerTerminal'), no(), yes(),
+				yes(), yes(), yes(), no('towerTerminal'), no(), yes(),
 			)},
 			{label: 'UI in other languages than English', cells: cells(
 				no(), no(), no(), no(), no(), yes('gitExtensionsLanguages'),
