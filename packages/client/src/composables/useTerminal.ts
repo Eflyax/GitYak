@@ -6,6 +6,7 @@ import '@xterm/xterm/css/xterm.css';
 import {TerminalSession, TERMINAL_COMMAND_ID} from '@/composables/terminal/TerminalSession';
 import type {ITerminalSurface, ITerminalTransport, TTerminalState} from '@/composables/terminal/TerminalSession';
 import {buildTerminalTheme} from '@/domain/services/terminalTheme';
+import {describeTerminalError} from '@/domain/services/terminalError';
 import type {ITransportClient} from '@/infrastructure/ITransportClient';
 import {useWebSocket} from '@/composables/useWebSocket';
 import {useProject} from '@/composables/useProject';
@@ -230,13 +231,14 @@ export function useTerminal(): IUseTerminal {
 			await action(path);
 		}
 		catch (err: unknown) {
-			notify.error(err instanceof Error ? err.message : String(err));
+			notify.error(describeTerminalError(err));
 		}
 	}
 
 	const open = (): Promise<void> => run(path => currentSession().open(path));
 	const restart = (): Promise<void> => run(restartSession);
 
+	// Always hides a visible panel; an exited shell is restarted with the panel's Restart button.
 	async function toggle(): Promise<void> {
 		switch (state.value) {
 			case 'open':
@@ -246,7 +248,7 @@ export function useTerminal(): IUseTerminal {
 				restore();
 				break;
 			case 'exited':
-				await restart();
+				await close();
 				break;
 			default:
 				await open();

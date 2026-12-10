@@ -29,7 +29,7 @@ Built-in terminal
 
 GitYak has a terminal panel (toolbar button or Ctrl+`) that opens your login shell in the repository. In the desktop app and for SSH projects it works out of the box: the shell runs where the repository lives.
 
-When GitYak runs through the standalone server in a browser, the terminal is off by default, because anyone with the server token would get a full shell on that machine. Start the server with `GITYAK_TERMINAL=1` to enable it.
+When GitYak runs through the standalone server in a browser, the terminal is off by default, because anyone with the server token would get a full shell on that machine. Start the server with `GITYAK_TERMINAL=1` to enable it. The server speaks plain `ws://`, so combining that with a non-loopback `GITYAK_HOST` exposes the shell (and the token) to the network unencrypted; keep the default `127.0.0.1`, or put the server behind a TLS proxy or an SSH tunnel.
 
 
 Releasing

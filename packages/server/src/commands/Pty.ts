@@ -33,7 +33,7 @@ export function isEnabled(
 	platform: string = process.platform,
 ): {ok: true} | {ok: false; message: string} {
 	if (env[ENABLED_ENV] !== '1') {
-		return {ok: false, message: 'Terminal is not enabled on this server'};
+		return {ok: false, message: `Terminal is not enabled on this server (start it with ${ENABLED_ENV}=1)`};
 	}
 
 	if (platform === 'win32') {

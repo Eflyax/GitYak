@@ -7,7 +7,7 @@ function fakeWs() {
 
 describe('isEnabled', () => {
 	it('refuses without the flag', () => {
-		expect(isEnabled({}, 'darwin')).toEqual({ok: false, message: 'Terminal is not enabled on this server'});
+		expect(isEnabled({}, 'darwin')).toEqual({ok: false, message: 'Terminal is not enabled on this server (start it with GITYAK_TERMINAL=1)'});
 	});
 
 	it('refuses on Windows even with the flag', () => {
@@ -47,7 +47,7 @@ describe('Pty without the flag', () => {
 		}
 
 		expect(ws.send).toHaveBeenCalledTimes(1);
-		expect(JSON.parse(ws.send.mock.calls[0]![0])).toEqual({requestId: 'r1', status: 'error', message: 'Terminal is not enabled on this server'});
+		expect(JSON.parse(ws.send.mock.calls[0]![0])).toEqual({requestId: 'r1', status: 'error', message: 'Terminal is not enabled on this server (start it with GITYAK_TERMINAL=1)'});
 	});
 
 	it('kill of an unknown pty_id succeeds and stop is a no-op', () => {

@@ -3,6 +3,7 @@ import {nextTick, ref} from 'vue';
 import type {Ref} from 'vue';
 import {ENetworkCommand} from '@git-yak/protocol';
 import type {IWsEvent} from '@git-yak/protocol';
+import {TERMINAL_UNAVAILABLE_MESSAGE} from '@/domain/services/terminalError';
 
 interface IFakeClient {
 	call: ReturnType<typeof vi.fn<(command: ENetworkCommand, payload: Record<string, unknown>) => Promise<unknown>>>;
@@ -120,6 +121,31 @@ describe('useTerminal', () => {
 		h.project.value = {id: 'p2', path: '/other'};
 		await nextTick();
 
+		expect(terminal.state.value).toBe('closed');
+	});
+
+	it('toggle from exited closes the panel instead of restarting', async () => {
+		const client = fakeClient('a1');
+
+		h.client.value = client;
+		await terminal.open();
+		client.emit({type: 'event', event: 'ptyExit', ptyId: 'a1', code: 0});
+		expect(terminal.state.value).toBe('exited');
+
+		await terminal.toggle();
+
+		expect(terminal.state.value).toBe('closed');
+		expect(commandsOf(client).filter(c => c === ENetworkCommand.PtySpawn)).toHaveLength(1);
+	});
+
+	it('explains a backend that predates the terminal', async () => {
+		const client = fakeClient('a1');
+
+		client.call.mockRejectedValueOnce(new Error('Unknown command: ptySpawn'));
+		h.client.value = client;
+		await terminal.open();
+
+		expect(h.notifyError).toHaveBeenCalledWith(TERMINAL_UNAVAILABLE_MESSAGE);
 		expect(terminal.state.value).toBe('closed');
 	});
 });
