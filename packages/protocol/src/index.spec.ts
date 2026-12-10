@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {ENetworkCommand, isAuthRequest, isErrorResponse, isRepoChangedEvent, isSuccessResponse} from './index';
+import {ENetworkCommand, isAuthRequest, isErrorResponse, isPtyDataEvent, isPtyExitEvent, isRepoChangedEvent, isSuccessResponse, isWsEvent} from './index';
 
 describe('ENetworkCommand', () => {
 	it('pins the wire values the Rust worker matches on', () => {
@@ -137,5 +137,60 @@ describe('isRepoChangedEvent', () => {
 
 	it('rejects paths containing an object', () => {
 		expect(isRepoChangedEvent({type: 'event', event: 'repoChanged', paths: [{}]})).toBe(false);
+	});
+});
+
+describe('ws events', () => {
+	const
+		data = {type: 'event', event: 'ptyData', ptyId: 'a', data: 'aGk='},
+		exit = {type: 'event', event: 'ptyExit', ptyId: 'a', code: 0},
+		changed = {type: 'event', event: 'repoChanged', paths: []};
+
+	it('names the four pty commands', () => {
+		expect(ENetworkCommand.PtySpawn).toBe('ptySpawn');
+		expect(ENetworkCommand.PtyWrite).toBe('ptyWrite');
+		expect(ENetworkCommand.PtyResize).toBe('ptyResize');
+		expect(ENetworkCommand.PtyKill).toBe('ptyKill');
+	});
+
+	it('isPtyDataEvent accepts a well-formed frame', () => {
+		expect(isPtyDataEvent(data)).toBe(true);
+	});
+
+	it('isPtyDataEvent rejects a missing or non-string data and ptyId', () => {
+		expect(isPtyDataEvent({type: 'event', event: 'ptyData', ptyId: 'a'})).toBe(false);
+		expect(isPtyDataEvent({...data, data: 1})).toBe(false);
+		expect(isPtyDataEvent({...data, ptyId: undefined})).toBe(false);
+	});
+
+	it('isPtyExitEvent accepts a numeric or null code', () => {
+		expect(isPtyExitEvent(exit)).toBe(true);
+		expect(isPtyExitEvent({...exit, code: null})).toBe(true);
+	});
+
+	it('isPtyExitEvent rejects a string code, a missing code and a bad ptyId', () => {
+		expect(isPtyExitEvent({...exit, code: '0'})).toBe(false);
+		expect(isPtyExitEvent({type: 'event', event: 'ptyExit', ptyId: 'a'})).toBe(false);
+		expect(isPtyExitEvent({...exit, ptyId: 3})).toBe(false);
+	});
+
+	it('isWsEvent accepts all three kinds', () => {
+		expect(isWsEvent(data)).toBe(true);
+		expect(isWsEvent(exit)).toBe(true);
+		expect(isWsEvent(changed)).toBe(true);
+	});
+
+	it('isWsEvent rejects an unknown event, a malformed event and a response frame', () => {
+		expect(isWsEvent({type: 'event', event: 'other'})).toBe(false);
+		expect(isWsEvent({type: 'event', event: 'ptyData', ptyId: 'a'})).toBe(false);
+		expect(isWsEvent({requestId: '1', status: 'success'})).toBe(false);
+		expect(isWsEvent(null)).toBe(false);
+	});
+
+	it('keeps each guard false for the other kinds', () => {
+		expect(isRepoChangedEvent(data)).toBe(false);
+		expect(isRepoChangedEvent(exit)).toBe(false);
+		expect(isPtyDataEvent(exit)).toBe(false);
+		expect(isPtyExitEvent(data)).toBe(false);
 	});
 });

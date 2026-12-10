@@ -7,11 +7,25 @@ import type {IParityGaps} from './protocolParity';
 
 // The Rust worker is reached only through an SSH tunnel, so agent forwarding - a
 // Bun-server concern - has no counterpart there.
-const RUST_EXEMPT = [ENetworkCommand.SshAgentInit];
+const RUST_EXEMPT = [
+	ENetworkCommand.SshAgentInit,
+	// PTY: implemented in Task N of docs/superpowers/plans/2026-12-10-terminal.md
+	ENetworkCommand.PtySpawn,
+	ENetworkCommand.PtyWrite,
+	ENetworkCommand.PtyResize,
+	ENetworkCommand.PtyKill,
+];
 
 // Heartbeat is sent only over the SSH tunnel to keep the Rust worker alive
 // (SshTunnelClient.ts), so the local Bun server never receives it.
-const BUN_EXEMPT = [ENetworkCommand.Heartbeat];
+const BUN_EXEMPT = [
+	ENetworkCommand.Heartbeat,
+	// PTY: implemented in Task N of docs/superpowers/plans/2026-12-10-terminal.md
+	ENetworkCommand.PtySpawn,
+	ENetworkCommand.PtyWrite,
+	ENetworkCommand.PtyResize,
+	ENetworkCommand.PtyKill,
+];
 
 // TauriLocalClient is the THIRD implementation of ITransportClient: the desktop app talks to
 // Tauri commands rather than to a socket, so a command handled by both socket backends can
@@ -23,6 +37,11 @@ const TAURI_EXEMPT = [
 	ENetworkCommand.Heartbeat,
 	ENetworkCommand.WatchRepo,
 	ENetworkCommand.UnwatchRepo,
+	// PTY: implemented in Task N of docs/superpowers/plans/2026-12-10-terminal.md
+	ENetworkCommand.PtySpawn,
+	ENetworkCommand.PtyWrite,
+	ENetworkCommand.PtyResize,
+	ENetworkCommand.PtyKill,
 ];
 
 const

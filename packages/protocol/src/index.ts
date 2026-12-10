@@ -10,6 +10,11 @@ export enum ENetworkCommand {
 	Heartbeat = 'heartbeat',
 	WatchRepo = 'watchRepo',
 	UnwatchRepo = 'unwatchRepo',
+	/** Starts a shell in a pseudo-terminal; answers with `IPtySpawnResult`. Output arrives as `ptyData` events. */
+	PtySpawn = 'ptySpawn',
+	PtyWrite = 'ptyWrite',
+	PtyResize = 'ptyResize',
+	PtyKill = 'ptyKill',
 }
 
 export interface IWsRequest {
@@ -54,7 +59,7 @@ export interface IWsAuthRequest {
 	token: string;
 }
 
-export interface IWsEvent {
+export interface IWsRepoChangedEvent {
 	type: 'event';
 	event: 'repoChanged';
 	// Backend-dependent and not directly comparable: the Bun server reports names relative
@@ -64,18 +69,61 @@ export interface IWsEvent {
 	paths: Array<string>;
 }
 
+/** Terminal output. `data` is base64 because a pty emits raw bytes that may split a UTF-8 sequence. */
+export interface IWsPtyDataEvent {
+	type: 'event';
+	event: 'ptyData';
+	ptyId: string;
+	data: string;
+}
+
+/** The shell ended; `code` is null when it was killed by a signal. */
+export interface IWsPtyExitEvent {
+	type: 'event';
+	event: 'ptyExit';
+	ptyId: string;
+	code: number | null;
+}
+
+/** Union of every server-pushed frame; the name predates the pty events, so importers keep working. */
+export type IWsEvent = IWsRepoChangedEvent | IWsPtyDataEvent | IWsPtyExitEvent;
+
+export interface IPtySpawnResult {
+	pty_id: string;
+}
+
 export function isAuthRequest(value: unknown): value is IWsAuthRequest {
 	return isRecord(value)
 		&& value['type'] === 'auth'
 		&& typeof value['token'] === 'string';
 }
 
-export function isRepoChangedEvent(value: unknown): value is IWsEvent {
+export function isRepoChangedEvent(value: unknown): value is IWsRepoChangedEvent {
 	return isRecord(value)
 		&& value['type'] === 'event'
 		&& value['event'] === 'repoChanged'
 		&& Array.isArray(value['paths'])
 		&& value['paths'].every(path => typeof path === 'string');
+}
+
+export function isPtyDataEvent(value: unknown): value is IWsPtyDataEvent {
+	return isRecord(value)
+		&& value['type'] === 'event'
+		&& value['event'] === 'ptyData'
+		&& typeof value['ptyId'] === 'string'
+		&& typeof value['data'] === 'string';
+}
+
+export function isPtyExitEvent(value: unknown): value is IWsPtyExitEvent {
+	return isRecord(value)
+		&& value['type'] === 'event'
+		&& value['event'] === 'ptyExit'
+		&& typeof value['ptyId'] === 'string'
+		&& (value['code'] === null || typeof value['code'] === 'number');
+}
+
+export function isWsEvent(value: unknown): value is IWsEvent {
+	return isRepoChangedEvent(value) || isPtyDataEvent(value) || isPtyExitEvent(value);
 }
 
 export {describeForbiddenGitOption, findForbiddenGitOption} from './gitArgs';
