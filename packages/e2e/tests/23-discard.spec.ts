@@ -58,10 +58,6 @@ test('"Delete file" on a modified file restores its committed content', async ({
 });
 
 test('"Delete file" on an untracked file removes it', async ({page, repo, openRepo}) => {
-	// Known defect: the menu item runs `git restore -- <path>`, which errors for a path git
-	// does not know ("did not match any file(s) known to git"), so the untracked file stays.
-	test.fail();
-
 	repo.commit('Initial', {'a.txt': 'a\n'});
 	repo.writeFile('untracked.txt', 'junk\n');
 

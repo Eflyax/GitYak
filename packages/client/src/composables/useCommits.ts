@@ -1,7 +1,7 @@
 import {ref, shallowRef, computed, readonly, shallowReadonly, watch} from 'vue';
 import type {ICommit, IReference, IStash} from '@/domain';
 import {EReferenceType} from '@/domain';
-import {buildSearchArgs} from '@/domain/services/commitSearch';
+import {buildSearchArgs, parseHashQuery, isSearchQuery} from '@/domain/services/commitSearch';
 import {buildGraph} from '@/domain/services/commitGraph';
 import {singleFlight} from '@/domain/services/singleFlight';
 import {useGit} from './useGit';
@@ -245,6 +245,47 @@ export function useCommits() {
 		];
 	}
 
+	// Full hashes of every commit on every ref, newest first. Cheap: 40 chars a commit and no
+	// bodies, so scanning them for a hash fragment stays fast even on a large history.
+	async function allCommitHashes(): Promise<string[]> {
+		const out = await callGit('log', '--all', '--date-order', '--pretty=format:%H').catch(() => '');
+
+		return out.split('\n').map(line => line.trim()).filter(Boolean);
+	}
+
+	/**
+	 * The log output the history is built from. Normally a single `git log`; for a hash-fragment
+	 * query it is instead the records of the (up to `count`) commits whose full hash contains the
+	 * fragment anywhere - found by scanning every commit's hash, since git itself only resolves
+	 * a hash by its prefix.
+	 */
+	async function loadLogOutput(count: number): Promise<string> {
+		const fragment = parseHashQuery(searchQuery.value);
+
+		if (fragment === null) {
+			return callGit(...logArgs(count, 0));
+		}
+
+		const matched = (await allCommitHashes())
+			.filter(hash => hash.includes(fragment))
+			.slice(0, count);
+
+		if (matched.length === 0) {
+			return '';
+		}
+
+		// `--no-walk` lists exactly the given commits (no ancestors), so the result is just the
+		// matches. Full 40-char hashes, so the revisions are unambiguous.
+		return callGit(
+			'log',
+			'-z',
+			`--pretty=format:${LOG_FORMAT}`,
+			'--date=format-local:%Y-%m-%d %H:%M',
+			'--no-walk',
+			...matched,
+		).catch(() => '');
+	}
+
 	async function revParse(rev: string): Promise<string> {
 		try {
 			return (await callGit('rev-parse', rev)).trim();
@@ -269,6 +310,8 @@ export function useCommits() {
 			count = Math.min(count, maxCommits.value);
 		}
 
+		const isHashLookup = parseHashQuery(searchQuery.value) !== null;
+
 		// Independent reads: issued together so a remote transport pays one round trip, not four.
 		const [refOutput, log, headHash, mergeHeadHash] = await Promise.all([
 			callGit(
@@ -278,7 +321,7 @@ export function useCommits() {
 				'refs/remotes',
 				'refs/tags',
 			),
-			callGit(...logArgs(count, 0)),
+			loadLogOutput(count),
 			revParse('HEAD'),
 			revParse('MERGE_HEAD'),
 		]);
@@ -300,7 +343,7 @@ export function useCommits() {
 		const
 			references = parseReferences(refOutput),
 			regularCommits = parseLog(log),
-			isSearch = buildSearchArgs(searchQuery.value).length > 0;
+			isSearch = isSearchQuery(searchQuery.value);
 
 		// A search returns matching commits only: the working-tree row and the stashes are not
 		// results, and keeping them would put rows in the list that the query never matched.
@@ -318,7 +361,9 @@ export function useCommits() {
 		commits.value = rawCommits;
 		loadedCount = regularCommits.length;
 		limitReached.value = maxCommits.value > 0 && loadedCount >= maxCommits.value;
-		allLoaded.value = regularCommits.length < count || limitReached.value;
+		// A hash-fragment search already scanned the whole history into one capped result set:
+		// there is no next page to load.
+		allLoaded.value = isHashLookup || regularCommits.length < count || limitReached.value;
 
 		// Reassign only when a selected commit actually vanished: a new array reference re-runs
 		// every `watch(selectedHashes)`, and CommitDetails answers that by clearing and refetching

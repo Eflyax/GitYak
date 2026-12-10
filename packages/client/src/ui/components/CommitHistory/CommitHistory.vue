@@ -1,26 +1,26 @@
 <template>
 	<div class="commit-history">
-		<!-- Search -->
+		<!-- Floating search, opened with Cmd/Ctrl+F, closed with Esc. -->
 		<div
-			v-if="currentProject && !needsInit"
+			v-if="searchOpen && currentProject && !needsInit"
 			class="commit-history__search"
 		>
 			<Icon name="mdi-magnify" />
 			<input
+				ref="searchInputEl"
 				v-model="searchInput"
 				test-id="commit-search-input"
 				class="commit-history__search-input"
 				type="text"
-				placeholder="Search history - text, author:name, file:path, content:text"
+				placeholder="text, author:, file:, content:, or part of a commit hash"
 				@keydown.enter="runSearch"
-				@keydown.esc.stop.prevent="clearSearch"
+				@keydown.esc.stop.prevent="closeSearch"
 			>
 			<button
-				v-if="searchInput"
-				test-id="commit-search-clear"
-				class="commit-history__search-clear"
-				title="Clear search"
-				@click="clearSearch"
+				test-id="commit-search-close"
+				class="commit-history__search-icon-btn"
+				title="Close search (Esc)"
+				@click="closeSearch"
 			>
 				<Icon name="mdi-close" />
 			</button>
@@ -31,7 +31,15 @@
 			test-id="commit-search-summary"
 			class="commit-history__search-summary"
 		>
-			{{ commits.length }} matching commit{{ commits.length === 1 ? '' : 's' }}
+			<span>{{ commits.length }} matching commit{{ commits.length === 1 ? '' : 's' }}</span>
+			<button
+				test-id="commit-search-clear"
+				class="commit-history__search-summary-clear"
+				title="Clear search"
+				@click="clearSearch"
+			>
+				Clear
+			</button>
 		</div>
 
 		<!-- Loading overlay -->
@@ -222,7 +230,7 @@ const OVERSCAN = 10;
 const message = useMessage();
 const {
 	commits, selectedHashes, selectCommit, toggleCommitSelection, loadCommits, search, isSearching,
-	loadMore, allLoaded, isLoadingMore, limitReached, maxLevel,
+	searchQuery, loadMore, allLoaded, isLoadingMore, limitReached, maxLevel,
 } = useCommits();
 
 const {loadStatus, hasChanges, conflictDetected} = useWorkingTree();
@@ -251,6 +259,25 @@ const {
 const needsInit = ref(false);
 const showInitDialog = ref(false);
 const searchInput = ref('');
+const searchOpen = ref(false);
+const searchInputEl = ref<HTMLInputElement | null>(null);
+
+function openSearch(): void {
+	// Reflect the filter already applied (if any), so reopening shows the live query.
+	searchInput.value = searchQuery.value;
+	searchOpen.value = true;
+
+	void nextTick(() => {
+		searchInputEl.value?.focus();
+		searchInputEl.value?.select();
+	});
+}
+
+// Closing only hides the field; any applied filter stays, shown by the summary bar (which
+// offers "Clear"). Matches a browser's find bar: Esc hides it without dropping the results.
+function closeSearch(): void {
+	searchOpen.value = false;
+}
 
 async function runSearch(): Promise<void> {
 	await search(searchInput.value);
@@ -258,6 +285,7 @@ async function runSearch(): Promise<void> {
 
 async function clearSearch(): Promise<void> {
 	searchInput.value = '';
+	searchOpen.value = false;
 	await search('');
 }
 
@@ -499,6 +527,16 @@ function isTypingTarget(target: EventTarget | null): boolean {
 // menu's "Delete stash" does. Only while the commit list drives the keyboard, so it does
 // not fire while typing in search or when another list/panel is active.
 function onKeydown(event: KeyboardEvent): void {
+	// Cmd/Ctrl+F opens the floating search over the history, replacing the browser's own find.
+	if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && (event.key === 'f' || event.key === 'F')) {
+		if (!currentProject.value || needsInit.value || paletteOpen.value) return;
+
+		event.preventDefault();
+		openSearch();
+
+		return;
+	}
+
 	if (event.key !== 'Backspace') return;
 	if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
 	if (activeList.value !== 'commits') return;
@@ -558,6 +596,7 @@ watch(commits, newCommits => {
 
 <style scoped lang="scss">
 .commit-history {
+	position: relative;
 	display: flex;
 	flex-direction: column;
 	height: 100%;
@@ -570,20 +609,27 @@ watch(commits, newCommits => {
 		overflow-x: hidden;
 	}
 
+	// Floating find bar: hovers over the top-right of the history, opened with Cmd/Ctrl+F.
 	&__search {
+		position: absolute;
+		top: 8px;
+		right: 12px;
+		z-index: 5;
 		display: flex;
 		align-items: center;
 		gap: 6px;
-		padding: 0 10px;
-		height: 30px;
-		flex-shrink: 0;
-		border-bottom: 1px solid $border;
+		width: min(360px, calc(100% - 24px));
+		padding: 5px 8px 5px 10px;
+		border: 1px solid $border;
+		border-radius: 6px;
 		background-color: $bg-panel;
+		box-shadow: 0 6px 20px rgba(black, 0.35);
 		color: $text-muted;
 	}
 
 	&__search-input {
 		flex: 1;
+		min-width: 0;
 		border: none;
 		outline: none;
 		background: transparent;
@@ -595,7 +641,7 @@ watch(commits, newCommits => {
 		}
 	}
 
-	&__search-clear {
+	&__search-icon-btn {
 		display: flex;
 		border: none;
 		background: transparent;
@@ -608,12 +654,28 @@ watch(commits, newCommits => {
 	}
 
 	&__search-summary {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
 		padding: 3px 10px;
 		flex-shrink: 0;
 		font-size: 11px;
 		color: $text-muted;
 		background-color: $bg-section;
 		border-bottom: 1px solid $border;
+	}
+
+	&__search-summary-clear {
+		border: none;
+		background: transparent;
+		color: $color-accent;
+		font-size: 11px;
+		cursor: pointer;
+
+		&:hover {
+			text-decoration: underline;
+		}
 	}
 
 	&__content {

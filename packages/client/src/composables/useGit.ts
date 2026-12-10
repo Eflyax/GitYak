@@ -238,6 +238,12 @@ export function useGit() {
 		await callGit('restore', '--', filePath);
 	}
 
+	// An untracked file is unknown to `git restore`, so it has to be removed from the working
+	// tree instead. `clean` only ever touches untracked paths, so it cannot delete tracked data.
+	async function deleteUntrackedFile(filePath: string): Promise<void> {
+		await callGit('clean', '-f', '--', filePath);
+	}
+
 	async function discardAllChanges(): Promise<void> {
 		await callGit('reset', '--hard', 'HEAD');
 		await callGit('clean', '-fd');
@@ -574,6 +580,7 @@ export function useGit() {
 		unstageFile,
 		unstageAll,
 		discardFile,
+		deleteUntrackedFile,
 		discardAllChanges,
 		getFilePatch,
 		applyPatch,

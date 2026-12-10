@@ -144,7 +144,7 @@ function parseStatus(output: string): IWorkingTreeStatus {
 }
 
 export function useWorkingTree() {
-	const {callGit, stageFile: gitStageFile, stageAll: gitStageAll, unstageFile: gitUnstageFile, unstageAll: gitUnstageAll, discardFile: gitDiscardFile, discardAllChanges: gitDiscardAllChanges} = useGit();
+	const {callGit, stageFile: gitStageFile, stageAll: gitStageAll, unstageFile: gitUnstageFile, unstageAll: gitUnstageAll, discardFile: gitDiscardFile, deleteUntrackedFile: gitDeleteUntrackedFile, discardAllChanges: gitDiscardAllChanges} = useGit();
 	const {call} = useWebSocket();
 	const {currentProject} = useProject();
 
@@ -218,8 +218,24 @@ export function useWorkingTree() {
 		});
 	}
 
+	// An untracked file surfaces only on the worktree side as Added, never in the index. `git
+	// restore` cannot touch it, so such a file is removed from disk instead; a tracked file's
+	// changes are restored as before.
+	function isUntracked(filePath: string): boolean {
+		const stagedEntry = status.value.staged.find(f => f.path === filePath);
+		const unstagedEntry = status.value.unstaged.find(f => f.path === filePath);
+
+		return !stagedEntry && unstagedEntry?.status === EFileStatus.Added;
+	}
+
 	async function discardFile(filePath: string): Promise<void> {
-		await gitDiscardFile(filePath);
+		if (isUntracked(filePath)) {
+			await gitDeleteUntrackedFile(filePath);
+		}
+		else {
+			await gitDiscardFile(filePath);
+		}
+
 		await loadStatus();
 	}
 
