@@ -26,6 +26,10 @@ const DEFAULT_COLS: u16 = 80;
 const DEFAULT_ROWS: u16 = 24;
 #[cfg(not(windows))]
 const TERM_NAME: &str = "xterm-256color";
+/// The locale a shell gets when the app has none: an app started from Finder or the Dock
+/// inherits no LANG, and without one shells and git escape every non-ASCII character.
+#[cfg(not(windows))]
+const FALLBACK_LANG: &str = "en_US.UTF-8";
 const CHUNK: usize = 4096;
 /// How often the waiter checks whether the shell has exited.
 const EXIT_CHECK: Duration = Duration::from_millis(100);
@@ -93,7 +97,19 @@ fn shell_command() -> CommandBuilder {
     command.arg("-l");
     command.env("TERM", TERM_NAME);
     command.env("COLORTERM", "truecolor");
+    if let Some(lang) = missing_lang(std::env::var_os("LANG").as_deref()) {
+        command.env("LANG", lang);
+    }
     command
+}
+
+/// The LANG to give the shell when the app's own is unset or empty.
+#[cfg(not(windows))]
+fn missing_lang(current: Option<&std::ffi::OsStr>) -> Option<&'static str> {
+    match current {
+        Some(lang) if !lang.is_empty() => None,
+        _ => Some(FALLBACK_LANG),
+    }
 }
 
 /// Windows PowerShell, which every supported Windows ships; %COMSPEC% (cmd.exe) without it.
@@ -185,7 +201,9 @@ pub fn spawn_with(
     if let Err(e) = started {
         // Nobody will reap this shell: end it here. Retiring the session also ends the writer
         // and lets the reader see the terminal close.
-        if let Some(mut handle) = lock(state).remove(&id) {
+        // Bound first: in an `if let` scrutinee the guard would live through the kill and wait.
+        let handle = lock(state).remove(&id);
+        if let Some(mut handle) = handle {
             let _ = handle.child.kill();
             let _ = handle.child.wait();
         }
@@ -574,5 +592,12 @@ mod tests {
             }
         }
         (events, false)
+    }
+
+    #[test]
+    fn a_missing_lang_defaults_to_utf8() {
+        assert_eq!(missing_lang(None), Some("en_US.UTF-8"));
+        assert_eq!(missing_lang(Some(std::ffi::OsStr::new(""))), Some("en_US.UTF-8"));
+        assert_eq!(missing_lang(Some(std::ffi::OsStr::new("cs_CZ.UTF-8"))), None);
     }
 }

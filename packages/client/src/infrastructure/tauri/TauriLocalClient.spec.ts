@@ -165,14 +165,91 @@ describe('TauriLocalClient events', () => {
 		await client.call(ENetworkCommand.PtyWrite, {pty_id: 'pty-1', data: 'bHMK'});
 		await client.call(ENetworkCommand.PtyResize, {pty_id: 'pty-1', cols: 120, rows: 40});
 		await client.call(ENetworkCommand.PtyKill, {pty_id: 'pty-1'});
-		await client.call(ENetworkCommand.UnwatchRepo, {});
 
 		expect(tauri.invoke.mock.calls).toEqual([
 			['pty_write', {ptyId: 'pty-1', data: 'bHMK'}],
 			['pty_resize', {ptyId: 'pty-1', cols: 120, rows: 40}],
 			['pty_kill', {ptyId: 'pty-1'}],
-			['unwatch_repo'],
 		]);
+	});
+
+	it('sends writes to one pty one at a time, in order', async () => {
+		const pending: Array<() => void> = [];
+
+		tauri.invoke.mockImplementation(() => new Promise<void>(resolve => pending.push(resolve)));
+		const
+			client = new TauriLocalClient(),
+			first = client.call(ENetworkCommand.PtyWrite, {pty_id: 'pty-1', data: 'YQ=='}),
+			second = client.call(ENetworkCommand.PtyWrite, {pty_id: 'pty-1', data: 'Yg=='});
+
+		await vi.waitFor(() => expect(tauri.invoke).toHaveBeenCalledTimes(1));
+		expect(tauri.invoke).toHaveBeenLastCalledWith('pty_write', {ptyId: 'pty-1', data: 'YQ=='});
+
+		pending[0]();
+		await vi.waitFor(() => expect(tauri.invoke).toHaveBeenCalledTimes(2));
+		expect(tauri.invoke).toHaveBeenLastCalledWith('pty_write', {ptyId: 'pty-1', data: 'Yg=='});
+
+		pending[1]();
+		await Promise.all([first, second]);
+	});
+
+	it('a failed write does not stop the ones queued behind it', async () => {
+		tauri.invoke.mockRejectedValueOnce(new Error('gone')).mockResolvedValue(null);
+		const client = new TauriLocalClient();
+
+		await expect(client.call(ENetworkCommand.PtyWrite, {pty_id: 'pty-1', data: 'YQ=='})).rejects.toThrow('gone');
+		await client.call(ENetworkCommand.PtyWrite, {pty_id: 'pty-1', data: 'Yg=='});
+
+		expect(tauri.invoke).toHaveBeenLastCalledWith('pty_write', {ptyId: 'pty-1', data: 'Yg=='});
+	});
+
+	it('close() ends the terminals and the watch it started', async () => {
+		const client = new TauriLocalClient();
+
+		tauri.invoke.mockResolvedValueOnce('pty-1').mockResolvedValueOnce(7).mockResolvedValue(null);
+		await client.call(ENetworkCommand.PtySpawn, {repo_path: '/repo', cols: 80, rows: 24});
+		await client.call(ENetworkCommand.WatchRepo, {repo_path: '/repo'});
+		tauri.invoke.mockClear();
+
+		client.close();
+
+		await vi.waitFor(() => expect(tauri.invoke).toHaveBeenCalledTimes(2));
+		expect(tauri.invoke).toHaveBeenCalledWith('pty_kill', {ptyId: 'pty-1'});
+		expect(tauri.invoke).toHaveBeenCalledWith('unwatch_repo', {watchId: 7});
+	});
+
+	it('close() leaves alone a terminal that has exited and a watch it already stopped', async () => {
+		const client = new TauriLocalClient();
+
+		tauri.invoke.mockResolvedValueOnce('pty-1').mockResolvedValueOnce(7).mockResolvedValue(null);
+		await client.call(ENetworkCommand.PtySpawn, {repo_path: '/repo', cols: 80, rows: 24});
+		await client.call(ENetworkCommand.WatchRepo, {repo_path: '/repo'});
+		tauri.channels[0].onmessage({event: 'ptyExit', ptyId: 'pty-1', code: 0});
+		await client.call(ENetworkCommand.UnwatchRepo, {});
+		expect(tauri.invoke).toHaveBeenLastCalledWith('unwatch_repo', {watchId: 7});
+		tauri.invoke.mockClear();
+
+		client.close();
+		await Promise.resolve();
+
+		expect(tauri.invoke).not.toHaveBeenCalled();
+	});
+
+	it('ends a terminal whose spawn finishes after close()', async () => {
+		let finishSpawn: (ptyId: string) => void = () => undefined;
+
+		tauri.invoke.mockImplementationOnce(() => new Promise(resolve => {
+			finishSpawn = resolve;
+		})).mockResolvedValue(null);
+		const
+			client = new TauriLocalClient(),
+			spawned = client.call(ENetworkCommand.PtySpawn, {repo_path: '/repo', cols: 80, rows: 24});
+
+		client.close();
+		finishSpawn('pty-late');
+		await spawned;
+
+		expect(tauri.invoke).toHaveBeenLastCalledWith('pty_kill', {ptyId: 'pty-late'});
 	});
 
 	it('never reports a reconnect: there is no connection to drop', () => {

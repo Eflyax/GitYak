@@ -46,6 +46,15 @@ async function terminateGently(child: Child): Promise<void> {
 export class TauriLocalClient implements ITransportClient {
 	// A set, as on the WebSocket transports: the repo watcher and the terminal both listen.
 	private readonly eventListeners = new Set<(event: IWsEvent) => void>();
+	// What this client started in the app process, which close() ends - as closing a socket ends
+	// its watcher and terminals on the server. Without it a closed project's shell keeps running
+	// unseen (an `npm run dev` keeps its port) until the app quits.
+	private readonly ptys = new Set<string>();
+	private watchId: number | null = null;
+	private closed = false;
+	// Per pty, the last write still in flight: each write waits for the one before it, so
+	// keystrokes reach the shell in order whatever order the IPC runs commands in.
+	private readonly writes = new Map<string, Promise<unknown>>();
 
 	onEvent(callback: (event: IWsEvent) => void): () => void {
 		this.eventListeners.add(callback);
@@ -65,8 +74,32 @@ export class TauriLocalClient implements ITransportClient {
 		return new Channel<TShellEvent>(message => {
 			const event = {...message, type: 'event'} as IWsEvent;
 
+			if (event.event === 'ptyExit') {
+				this.forgetPty(event.ptyId);
+			}
+
 			for (const listener of [...this.eventListeners]) {
 				listener(event);
+			}
+		});
+	}
+
+	private forgetPty(ptyId: string): void {
+		this.ptys.delete(ptyId);
+		this.writes.delete(ptyId);
+	}
+
+	/** Queues a write behind the previous one to the same pty. */
+	private writePty(ptyId: string, data: unknown): Promise<unknown> {
+		const write = (this.writes.get(ptyId) ?? Promise.resolve())
+			.catch(() => undefined)
+			.then(() => invoke('pty_write', {ptyId, data}));
+
+		this.writes.set(ptyId, write);
+
+		return write.finally(() => {
+			if (this.writes.get(ptyId) === write) {
+				this.writes.delete(ptyId);
 			}
 		});
 	}
@@ -197,14 +230,19 @@ export class TauriLocalClient implements ITransportClient {
 
 			case ENetworkCommand.WatchRepo: {
 				requireChannels();
-				await invoke('watch_repo', {repoPath: payload['repo_path'], onEvent: this.eventChannel()});
+				this.watchId = await invoke<number>('watch_repo', {repoPath: payload['repo_path'], onEvent: this.eventChannel()});
+
+				// Closed while the watch was being armed: stop it again.
+				if (this.closed) {
+					await this.unwatch();
+				}
 
 				return null;
 			}
 
 			case ENetworkCommand.UnwatchRepo: {
 				requireChannels();
-				await invoke('unwatch_repo');
+				await this.unwatch();
 
 				return null;
 			}
@@ -218,12 +256,20 @@ export class TauriLocalClient implements ITransportClient {
 					onEvent: this.eventChannel(),
 				});
 
+				// Closed while the shell was starting: nobody can reach it any more, so end it.
+				if (this.closed) {
+					void invoke('pty_kill', {ptyId}).catch(() => undefined);
+				}
+				else {
+					this.ptys.add(ptyId);
+				}
+
 				return {pty_id: ptyId} satisfies IPtySpawnResult;
 			}
 
 			case ENetworkCommand.PtyWrite: {
 				requireChannels();
-				await invoke('pty_write', {ptyId: payload['pty_id'], data: payload['data']});
+				await this.writePty(String(payload['pty_id']), payload['data']);
 
 				return null;
 			}
@@ -237,7 +283,10 @@ export class TauriLocalClient implements ITransportClient {
 
 			case ENetworkCommand.PtyKill: {
 				requireChannels();
-				await invoke('pty_kill', {ptyId: payload['pty_id']});
+				const ptyId = String(payload['pty_id']);
+
+				this.forgetPty(ptyId);
+				await invoke('pty_kill', {ptyId});
 
 				return null;
 			}
@@ -247,7 +296,27 @@ export class TauriLocalClient implements ITransportClient {
 		}
 	}
 
+	/** Stops this client's watch, unless a newer one (another project's) has replaced it. */
+	private async unwatch(): Promise<void> {
+		const watchId = this.watchId;
+
+		this.watchId = null;
+
+		if (watchId !== null) {
+			await invoke('unwatch_repo', {watchId});
+		}
+	}
+
+	/** Ends the terminals and the watch this client started; there is no connection to close. */
 	close(): void {
-		// no persistent connection to close
+		this.closed = true;
+
+		for (const ptyId of this.ptys) {
+			void invoke('pty_kill', {ptyId}).catch(() => undefined);
+		}
+
+		this.ptys.clear();
+		this.writes.clear();
+		void this.unwatch().catch(() => undefined);
 	}
 }

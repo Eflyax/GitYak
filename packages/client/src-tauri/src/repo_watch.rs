@@ -1,10 +1,12 @@
 //! Live refresh of the open local repository: a debounced, recursive watch of its root (the
 //! `.git` directory included) reported to the webview as `repoChanged`. Mirrors the Rust remote
 //! worker's commands/watch_repo.rs; there is one watcher at a time, as the worker keeps one per
-//! socket.
+//! socket. Each watch has an id, so the client that armed it can stop it without stopping a
+//! newer project's watch that replaced it.
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -20,8 +22,16 @@ pub enum RepoEvent {
     RepoChanged { paths: Vec<String> },
 }
 
-/// The live watcher, if any. Dropping it stops it.
-pub type WatchState = Mutex<Option<Debouncer<RecommendedWatcher>>>;
+static NEXT_WATCH_ID: AtomicU64 = AtomicU64::new(1);
+
+/// A live watch. Dropping it stops it.
+pub struct Watch {
+    id: u64,
+    _debouncer: Debouncer<RecommendedWatcher>,
+}
+
+/// The live watch, if any.
+pub type WatchState = Mutex<Option<Watch>>;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -67,31 +77,48 @@ pub fn start(
     Ok(debouncer)
 }
 
+/// Makes `debouncer` the live watch, stopping the previous one. Answers the new watch's id.
+fn install(state: &WatchState, debouncer: Debouncer<RecommendedWatcher>) -> u64 {
+    let id = NEXT_WATCH_ID.fetch_add(1, Ordering::Relaxed);
+    *lock(state) = Some(Watch { id, _debouncer: debouncer });
+    id
+}
+
+/// Stops the live watch if it is `id`. A watch that a newer one has already replaced is gone,
+/// and the newer one is left alone.
+fn stop(state: &WatchState, id: u64) {
+    let mut watch = lock(state);
+    if watch.as_ref().is_some_and(|w| w.id == id) {
+        *watch = None;
+    }
+}
+
 /// Watches `repo_path`, replacing any previous watch, and sends its changes to `on_event`.
-/// Async so that arming a large recursive watch does not hold up the main thread.
+/// Answers the watch's id for unwatch_repo. Async so that arming a large recursive watch does
+/// not hold up the main thread.
 #[tauri::command(async)]
 pub fn watch_repo(
     state: tauri::State<'_, WatchState>,
     repo_path: String,
     on_event: Channel<RepoEvent>,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     if repo_path.is_empty() {
         return Err("repo_path must be a non-empty string".into());
     }
-    // Held throughout, so two overlapping calls cannot both end up watching.
-    let mut watcher = lock(&state);
-    // The previous project's watcher stops before the new one starts, and stays stopped if
-    // the new one cannot start.
-    *watcher = None;
-    *watcher = Some(start(Path::new(&repo_path), DEBOUNCE, move |event| {
+    // The previous project's watch stops before the new one starts, and stays stopped if the
+    // new one cannot start. Two overlapping calls each start one; the later install wins.
+    *lock(&state) = None;
+    let debouncer = start(Path::new(&repo_path), DEBOUNCE, move |event| {
         let _ = on_event.send(event);
-    })?);
-    Ok(())
+    })?;
+    Ok(install(&state, debouncer))
 }
 
-#[tauri::command]
-pub fn unwatch_repo(state: tauri::State<'_, WatchState>) -> Result<(), String> {
-    *lock(&state) = None;
+/// Stops watch `watch_id`, unless a newer watch has replaced it. Async like watch_repo, so it
+/// never waits for that lock on the main thread.
+#[tauri::command(async)]
+pub fn unwatch_repo(state: tauri::State<'_, WatchState>, watch_id: u64) -> Result<(), String> {
+    stop(&state, watch_id);
     Ok(())
 }
 
@@ -160,5 +187,21 @@ mod tests {
             serde_json::to_value(event).unwrap(),
             serde_json::json!({"event": "repoChanged", "paths": ["/r/.git/HEAD"]})
         );
+    }
+
+    #[test]
+    fn unwatching_a_replaced_watch_leaves_the_newer_one_running() {
+        let repo = temp_repo("replace");
+        let state = WatchState::default();
+        let first = install(&state, start(&repo, Duration::from_millis(300), |_| {}).unwrap());
+        let second = install(&state, start(&repo, Duration::from_millis(300), |_| {}).unwrap());
+        assert_ne!(first, second);
+
+        stop(&state, first);
+        assert_eq!(state.lock().unwrap().as_ref().map(|w| w.id), Some(second));
+
+        stop(&state, second);
+        assert!(state.lock().unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&repo);
     }
 }
