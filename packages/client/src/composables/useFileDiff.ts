@@ -1,8 +1,8 @@
 import {ref, computed, readonly} from 'vue';
 import type {IFileStatus} from '@/domain';
 import {EFileArea, EFileStatus} from '@/domain';
-import {parseFilePatch, buildPatch} from '@/domain/services/patch';
-import type {IHunk, IFilePatch} from '@/domain/services/patch';
+import {parseFilePatch, buildPatch, buildLinePatch} from '@/domain/services/patch';
+import type {IHunk, IFilePatch, TLineDirection} from '@/domain/services/patch';
 import {useGit} from './useGit';
 import {
 	base64DataUrl,
@@ -174,6 +174,18 @@ export function useFileDiff() {
 	});
 
 	/**
+	 * Which way a line patch of the current view is applied: the Staged area unstages
+	 * (reverse), any other area stages (forward). Null when there is no stageable patch.
+	 */
+	const lineDirection = computed<TLineDirection | null>(() => {
+		if (!patch.value || !activeFile.value) {
+			return null;
+		}
+
+		return activeFile.value.area === EFileArea.Staged ? 'reverse' : 'forward';
+	});
+
+	/**
 	 * Applies one hunk and reloads the diff, so the editor and the remaining hunks reflect
 	 * the new state. Returns false when the file has no changes left in its area - the
 	 * caller closes the viewer in that case, matching what staging a whole file does.
@@ -191,6 +203,33 @@ export function useFileDiff() {
 		return patch.value !== null;
 	}
 
+	/**
+	 * Stages or unstages the chosen lines of one hunk (`index` is the position of the line
+	 * to keep in `hunk.lines`) and reloads the diff. Mirrors applyHunk's return value. When the
+	 * selection cannot be applied safely nothing is applied and true is returned, so the
+	 * caller keeps the viewer open.
+	 */
+	async function applyLine(hunk: IHunk, index: number): Promise<boolean> {
+		const
+			file = activeFile.value,
+			direction = lineDirection.value;
+
+		if (!patch.value || !file || !direction) {
+			return true;
+		}
+
+		const linePatch = buildLinePatch(patch.value, hunk, new Set([index]), direction);
+
+		if (linePatch === null) {
+			return true;
+		}
+
+		await applyPatch(linePatch, direction === 'reverse' ? 'unstage' : 'stage');
+		await loadDiff(file);
+
+		return patch.value !== null;
+	}
+
 	return {
 		original: readonly(original),
 		modified: readonly(modified),
@@ -201,7 +240,9 @@ export function useFileDiff() {
 		activeFile: readonly(activeFile),
 		activeRevisions: readonly(activeRevisions),
 		hunkActions,
+		lineDirection,
 		loadDiff,
 		applyHunk,
+		applyLine,
 	};
 }
