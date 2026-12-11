@@ -35,19 +35,31 @@ export interface ICommand {
 	priority?: number;
 }
 
+/**
+ * One request to show the palette. `seq` grows with every request, so the palette resets even
+ * when it is already open; `commandId` names a command whose list it should show right away.
+ */
+export interface IPaletteRequest {
+	seq: number;
+	commandId: string | null;
+}
+
 export interface IUseCommands {
 	allCommands: ComputedRef<Array<ICommand>>;
 	paletteOpen: Ref<boolean>;
+	paletteRequest: Readonly<Ref<IPaletteRequest>>;
 	registerCommand: (cmd: ICommand) => void;
 	unregisterCommand: (id: string) => void;
 	executeCommand: (id: string) => Promise<void>;
 	matchKeybinding: (event: KeyboardEvent) => ICommand | undefined;
-	openPalette: () => void;
+	/** Shows the palette; with a command id, it opens on that command's list. */
+	openPalette: (commandId?: string) => void;
 	closePalette: () => void;
 }
 
 const commands = ref(new Map<string, ICommand>());
 const paletteOpen = ref(false);
+const paletteRequest = ref<IPaletteRequest>({seq: 0, commandId: null});
 
 const allCommands = computed<Array<ICommand>>(() =>
 	Array.from(commands.value.values()).sort((a, b) => a.label.localeCompare(b.label)),
@@ -121,7 +133,8 @@ function matchKeybinding(event: KeyboardEvent): ICommand | undefined {
 	return undefined;
 }
 
-function openPalette(): void {
+function openPalette(commandId?: string): void {
+	paletteRequest.value = {seq: paletteRequest.value.seq + 1, commandId: commandId ?? null};
 	paletteOpen.value = true;
 }
 
@@ -132,6 +145,7 @@ function closePalette(): void {
 export const useCommands: () => IUseCommands = () => ({
 	allCommands,
 	paletteOpen: readonly(paletteOpen) as typeof paletteOpen,
+	paletteRequest: readonly(paletteRequest),
 	registerCommand,
 	unregisterCommand,
 	executeCommand,

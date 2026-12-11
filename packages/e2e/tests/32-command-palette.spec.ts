@@ -102,3 +102,62 @@ for (const via of ['toolbar', 'palette'] as const) {
 		expect(repo.run('stash show --name-only stash@{0}').trim()).toBe('README.md');
 	});
 }
+
+// ⌘O (Ctrl+O off macOS) opens the palette straight in the "Open repo" list - also when the
+// palette is already open on the command list. The app picks the modifier from the browser's
+// user agent, so the test asks the page which one it uses.
+test('⌘O / Ctrl+O opens the palette on the Open repo list', async ({page, repo}) => {
+	const other = createTempRepo();
+
+	try {
+		repo.commit('Commit in first', {'a.txt': 'a\n'});
+		other.commit('Commit in other', {'b.txt': 'b\n'});
+
+		await page.addInitScript(({firstPath, otherPath}: {firstPath: string; otherPath: string}) => {
+			const projects = [
+				{
+					id: 'first-project', alias: 'First Project', path: firstPath,
+					server: 'localhost', port: 3000, serverType: 'bun', order: 0,
+					dateCreated: 0, dateLastOpen: 0,
+				},
+				{
+					id: 'second-project', alias: 'Second Project', path: otherPath,
+					server: 'localhost', port: 3000, serverType: 'bun', order: 1,
+					dateCreated: 0, dateLastOpen: 0,
+				},
+			];
+
+			localStorage.setItem('git-yak:projects', JSON.stringify(projects));
+			localStorage.setItem('git-yak:lastProjectId', 'first-project');
+		}, {firstPath: repo.path, otherPath: other.path});
+
+		await page.goto('/');
+		await waitForRepoLoaded(page);
+		await waitForCommitRow(page, 'Commit in first');
+
+		const mod = await page.evaluate(() => /Macintosh|Mac OS X/i.test(navigator.userAgent)) ? 'Meta' : 'Control';
+		const input = byTestId(page, 'command-palette-input').locator('input');
+
+		await page.keyboard.press(`${mod}+KeyO`);
+		await expect(byTestId(page, 'command-palette')).toBeVisible();
+		await expect(input).toBeFocused();
+		await expect(input).toHaveAttribute('placeholder', 'Open repo: type to filter…');
+		await expect(byTestId(page, 'command-palette-subitem-second-project')).toBeVisible();
+
+		// From the command list of an already open palette, the shortcut switches to the list.
+		await page.keyboard.press('Escape');
+		await expect(byTestId(page, 'command-palette')).toBeHidden();
+		await page.keyboard.press('Meta+Shift+P');
+		await expect(byTestId(page, 'command-palette-item-fetch')).toBeVisible();
+		await page.keyboard.press(`${mod}+KeyO`);
+		await expect(input).toHaveAttribute('placeholder', 'Open repo: type to filter…');
+
+		await input.fill('second');
+		await page.keyboard.press('Enter');
+		await expect(byTestId(page, 'command-palette')).toBeHidden();
+		await waitForCommitRow(page, 'Commit in other');
+	}
+	finally {
+		other.cleanup();
+	}
+});

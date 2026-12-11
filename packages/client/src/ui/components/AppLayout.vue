@@ -173,7 +173,7 @@ import {isTauri} from '@/infrastructure/tauri/isTauri';
 import {useUpdateCheck} from '@/composables/useUpdateCheck';
 
 const keyboard = useKeyboard();
-const {registerCommand, unregisterCommand} = useCommands();
+const {registerCommand, unregisterCommand, openPalette} = useCommands();
 const {show: showSunburst} = useProjectsSunburst();
 
 const {openFileDiff, closeFileDiff, sidebarCollapsed, showActivityLog, showSettings, showProjectManager, toggleTooltips} = useLayout();
@@ -410,6 +410,11 @@ onMounted(() => {
 	registerCommand({
 		id: 'open-repo',
 		label: 'Open repo',
+		// The shortcut opens the palette on this list; picking the command in the palette
+		// shows the same list through getItems.
+		shortcut: isMacHost ? '⌘O' : 'Ctrl+O',
+		keybinding: isMacHost ? {key: 'o', meta: true} : {key: 'o', ctrl: true},
+		action: () => openPalette('open-repo'),
 		getItems: (query: string) => {
 			// Relative to every project, not just the matches, so a bar means the same thing
 			// whatever was typed.

@@ -2,11 +2,11 @@ import {defineComponent, nextTick} from 'vue';
 import {NModal, NInput} from 'naive-ui';
 import Icon from '@/ui/components/Icon.vue';
 import {useCommands} from '@/composables/useCommands';
-import type {ICommand, ISubItem} from '@/composables/useCommands';
+import type {ICommand, IPaletteRequest, ISubItem} from '@/composables/useCommands';
 
 const MAX_RESULTS = 10;
 
-const {allCommands, paletteOpen, executeCommand, closePalette} = useCommands();
+const {allCommands, paletteOpen, paletteRequest, executeCommand, closePalette} = useCommands();
 
 export default defineComponent({
 	components: {NModal, NInput, Icon},
@@ -23,6 +23,10 @@ export default defineComponent({
 	computed: {
 		paletteOpen(): boolean {
 			return paletteOpen.value;
+		},
+
+		paletteRequest(): IPaletteRequest {
+			return paletteRequest.value;
 		},
 
 		inputPlaceholder(): string {
@@ -66,17 +70,25 @@ export default defineComponent({
 	},
 
 	watch: {
-		paletteOpen(open: boolean): void {
-			if (open) {
-				this.query = '';
-				this.activeIndex = 0;
-				this.activeCommand = null;
-				this.subItems = [];
-				nextTick(() => {
-					const input = this.$refs['inputRef'] as {focus?: () => void} | undefined;
-					input?.focus?.();
-				});
+		// Every request starts over, also on an open palette: ⌘O from the command list goes
+		// straight to the "Open repo" list.
+		paletteRequest(request: IPaletteRequest): void {
+			this.query = '';
+			this.activeIndex = 0;
+			this.activeCommand = null;
+			this.subItems = [];
+
+			const cmd = request.commandId ? allCommands.value.find(c => c.id === request.commandId) : undefined;
+
+			if (cmd?.getItems && this.isCommandEnabled(cmd)) {
+				this.activeCommand = cmd;
+				this.subItems = cmd.getItems('');
 			}
+
+			nextTick(() => {
+				const input = this.$refs['inputRef'] as {focus?: () => void} | undefined;
+				input?.focus?.();
+			});
 		},
 
 		query(q: string): void {
