@@ -235,11 +235,11 @@ const {
 } = useCommits();
 
 const {loadStatus, hasChanges, conflictDetected} = useWorkingTree();
-const {loadStashes} = useStash();
+const {loadStashes, stashDrop} = useStash();
 const {loadBranches} = useBranches();
 const {currentProject} = useProject();
 const {loading} = useLayout();
-const {stashDrop, isGitRepo, initRepo, writeFile, callGit, commit} = useGit();
+const {isGitRepo, initRepo, writeFile, callGit, commit} = useGit();
 const {register, unregister, setActive, enterList, activeList} = useListNav();
 const {paletteOpen} = useCommands();
 const {ensureCommitGraph} = useRepoMaintenance();
@@ -295,8 +295,9 @@ async function handleConfirmDeleteStash(): Promise<void> {
 
 	if (!id) return;
 
+	// useStash reloads the stash list itself.
 	await stashDrop(id);
-	await Promise.all([loadStashes(), loadCommits()]);
+	await loadCommits();
 }
 
 async function handleInitRepo(): Promise<void> {

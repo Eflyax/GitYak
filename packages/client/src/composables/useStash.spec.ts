@@ -4,10 +4,17 @@ const
 	callGit = vi.fn<(...args: Array<string>) => Promise<string>>(),
 	stashSave = vi.fn<(message?: string) => Promise<void>>(),
 	stashPop = vi.fn<(id: string) => Promise<void>>(),
-	stashDrop = vi.fn<(id: string) => Promise<void>>();
+	stashDrop = vi.fn<(id: string) => Promise<void>>(),
+	touch = vi.fn(async () => {}),
+	record = vi.fn(async (_label: string, _worktree: string, run: () => Promise<unknown>, _custom?: unknown) => run());
 
 vi.mock('./useGit', () => ({
 	useGit: () => ({callGit, stashSave, stashPop, stashDrop}),
+}));
+
+vi.mock('./useUndo', () => ({
+	useUndo: () => ({record, touch}),
+	NeedsConfirm: class extends Error {},
 }));
 
 const {useStash} = await import('./useStash');
@@ -108,5 +115,80 @@ describe('useStash.renameStash', () => {
 			.rejects.toThrow('log for refs/stash is empty');
 
 		expect(callGit).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('useStash undo recording', () => {
+	const
+		WIP = '9'.repeat(40),
+		BEFORE = {head: {branch: 'main', sha: 'a'.repeat(40)}, refs: new Map(), index: null};
+
+	// The fresh list read before the action; a third parent means the stash has untracked files.
+	function withList(): void {
+		callGit.mockImplementation(async (...args) => args[1] === 'list'
+			? listOf(`stash@{0}|${WIP}|${'b'.repeat(40)}|On main: other`, `stash@{1}|${HASH}|${PARENTS} ${'d'.repeat(40)}|msg`)
+			: '');
+	}
+
+	function transitionOf(callIndex = 0): {undo: unknown; redo: unknown} {
+		const custom = record.mock.calls[callIndex]![3];
+
+		return (typeof custom === 'function' ? custom(BEFORE) : custom) as {undo: unknown; redo: unknown};
+	}
+
+	it('records stashDrop with a custom transition', async () => {
+		withList();
+
+		await useStash().stashDrop('stash@{1}');
+
+		expect(record).toHaveBeenCalledWith('drop stash "msg"', 'custom', expect.any(Function), expect.anything());
+		expect(stashDrop).toHaveBeenCalledWith('stash@{1}');
+		expect(transitionOf()).toEqual({undo: expect.any(Function), redo: expect.any(Function)});
+	});
+
+	it('records stashPop', async () => {
+		withList();
+
+		await useStash().stashPop('stash@{1}');
+
+		expect(record).toHaveBeenCalledWith('pop stash "msg"', 'custom', expect.any(Function), expect.anything());
+		expect(stashPop).toHaveBeenCalledWith('stash@{1}');
+		expect(transitionOf()).toEqual({undo: expect.any(Function), redo: expect.any(Function)});
+	});
+
+	it('stashApply applies the stash and records it', async () => {
+		withList();
+
+		await useStash().stashApply('stash@{0}');
+
+		expect(record).toHaveBeenCalledWith('apply stash "On main: other"', 'custom', expect.any(Function), expect.anything());
+		expect(callGit).toHaveBeenCalledWith('stash', 'apply', 'stash@{0}');
+		expect(transitionOf()).toEqual({undo: expect.any(Function), redo: expect.any(Function)});
+	});
+
+	it('records stashSave under its message', async () => {
+		await useStash().stashSave('msg');
+
+		expect(record).toHaveBeenCalledWith('stash "msg"', 'custom', expect.any(Function), expect.anything());
+		expect(stashSave).toHaveBeenCalledWith('msg');
+	});
+
+	it('records an unnamed stashSave', async () => {
+		await useStash().stashSave();
+
+		expect(record).toHaveBeenCalledWith('stash changes', 'custom', expect.any(Function), expect.anything());
+	});
+
+	it('pops a stash it cannot find in the list without recording', async () => {
+		await useStash().stashPop('stash@{7}');
+
+		expect(record).not.toHaveBeenCalled();
+		expect(stashPop).toHaveBeenCalledWith('stash@{7}');
+	});
+
+	it('tells the undo stack that a rename moved refs/stash', async () => {
+		await useStash().renameStash('stash@{1}', HASH, 'better name');
+
+		expect(touch).toHaveBeenCalledOnce();
 	});
 });

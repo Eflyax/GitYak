@@ -756,6 +756,37 @@ describe('useUndo transitions: custom', () => {
 		expect(useUndo().undoLabel.value).toBe('drop stash "wip"');
 		expect(useUndo().busy.value).toBe(false);
 	});
+
+	it('builds the transition from the before snapshot record read, once the action succeeded', async () => {
+		const undoSpy = vi.fn(async (_snapshot: ISnapshot) => {});
+		const factory = vi.fn((snapshot: ISnapshot): ICustomTransition => ({
+			undo: async () => undoSpy(snapshot),
+			redo: async () => {},
+		}));
+
+		await useUndo().record('discard all changes', 'custom', async () => {
+			expect(factory).not.toHaveBeenCalled();
+			repo.index = TREE_2;
+		}, factory);
+
+		expect(factory).toHaveBeenCalledOnce();
+		expect(factory.mock.calls[0]![0]).toMatchObject({head: {branch: 'main', sha: SHA_A}, index: TREE_1});
+
+		await useUndo().undo();
+
+		expect(undoSpy).toHaveBeenCalledWith(factory.mock.calls[0]![0]);
+	});
+
+	it('does not build the transition when the action fails', async () => {
+		const factory = vi.fn((): ICustomTransition => ({undo: async () => {}, redo: async () => {}}));
+
+		await expect(useUndo().record('discard all changes', 'custom', async () => {
+			throw new Error('boom');
+		}, factory)).rejects.toThrow('boom');
+
+		expect(factory).not.toHaveBeenCalled();
+		expect(useUndo().undoLabel.value).toBeNull();
+	});
 });
 
 describe('useUndo writes only what the entry changed (R12)', () => {

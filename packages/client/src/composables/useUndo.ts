@@ -41,6 +41,13 @@ export interface ICustomTransition {
 	redo(ctx: ITransitionContext): Promise<void>;
 }
 
+/**
+ * What `record` takes as the custom transition: the transition itself, or a factory that gets
+ * the `before` snapshot `record` read. The factory runs only once the action succeeded (or
+ * stopped on a conflict), so it may read values the action captured.
+ */
+export type TCustomTransitionSource = ICustomTransition | ((before: ISnapshot) => ICustomTransition);
+
 export interface IUndoEntry {
 	label: string;
 	before: ISnapshot;
@@ -225,7 +232,7 @@ export function useUndo() {
 		label: string,
 		worktree: TWorktreeMode,
 		run: () => Promise<T>,
-		custom?: ICustomTransition,
+		custom?: TCustomTransitionSource,
 	): Promise<T> {
 		depth++;
 		try {
@@ -250,6 +257,8 @@ export function useUndo() {
 				return await run();
 			}
 
+			const transition = (): ICustomTransition | undefined => typeof custom === 'function' ? custom(before) : custom;
+
 			let result: T;
 			try {
 				result = await run();
@@ -257,7 +266,7 @@ export function useUndo() {
 			catch (error) {
 				// The wrappers reload status before rethrowing, so a conflict shows up here.
 				if (operationKind.value !== null && sameProject()) {
-					pending.value = {label, before, worktree, custom};
+					pending.value = {label, before, worktree, custom: transition()};
 				}
 				throw error;
 			}
@@ -271,7 +280,7 @@ export function useUndo() {
 			}
 
 			if (sameProject()) {
-				pushEntry({label, before, after, worktree, custom});
+				pushEntry({label, before, after, worktree, custom: transition()});
 			}
 			return result;
 		}

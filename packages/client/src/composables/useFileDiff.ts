@@ -4,6 +4,8 @@ import {EFileArea, EFileStatus} from '@/domain';
 import {parseFilePatch, buildPatch, buildLinePatch} from '@/domain/services/patch';
 import type {IHunk, IFilePatch, TLineDirection} from '@/domain/services/patch';
 import {useGit} from './useGit';
+import {useUndo} from './useUndo';
+import {discardHunkTransition} from './undoTransitions';
 import {
 	base64DataUrl,
 	formatBase64Size,
@@ -197,7 +199,15 @@ export function useFileDiff() {
 			return true;
 		}
 
-		await applyPatch(buildPatch(patch.value, hunk), mode);
+		const patchText = buildPatch(patch.value, hunk);
+
+		if (mode === 'discard') {
+			await useUndo().record(`discard hunk in ${file.path}`, 'custom', () => applyPatch(patchText, 'discard'),
+				discardHunkTransition(patchText, applyPatch));
+		}
+		else {
+			await applyPatch(patchText, mode);
+		}
 		await loadDiff(file);
 
 		return patch.value !== null;

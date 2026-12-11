@@ -1,18 +1,18 @@
-import {useGit} from '@/composables/useGit';
+import {useStash} from '@/composables/useStash';
 import {EReferenceModalType} from '@/domain';
 import type {ICommit} from '@/domain';
 import type {IMenuDeps, TMenuItem} from '@/composables/useContextMenu';
 
 export function useStashMenu() {
-	const {callGit} = useGit();
+	const {stashApply, stashPop} = useStash();
 
 	function buildStashMenuItems(commit: ICommit, deps: IMenuDeps): Array<TMenuItem> {
 		const stashId = commit.references?.[0]?.id ?? commit.hash;
 		const items: Array<TMenuItem> = [];
 
-		const stashAction = async (action: string) => {
+		const stashAction = async (action: 'apply' | 'pop') => {
 			try {
-				await callGit('stash', action, stashId);
+				await (action === 'apply' ? stashApply(stashId) : stashPop(stashId));
 			}
 			catch {
 				// Conflict / error - keep going, the working tree state will

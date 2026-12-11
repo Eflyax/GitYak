@@ -18,6 +18,19 @@ export interface IRemoteConfig {
 
 const activePath = ref<string | null>(null);
 
+/**
+ * How `applyPatch` applies a patch of the working tree against the index: `--cached` targets the
+ * index, `-R` reverses. `restore` puts a discarded hunk back into the working tree (undo).
+ */
+export type TPatchMode = 'stage' | 'unstage' | 'discard' | 'restore';
+
+const PATCH_MODE_FLAGS: Record<TPatchMode, ReadonlyArray<string>> = {
+	stage: ['--cached'],
+	unstage: ['--cached', '-R'],
+	discard: ['-R'],
+	restore: [],
+};
+
 export function useGit() {
 	const
 		{call} = useWebSocket(),
@@ -280,22 +293,12 @@ export function useGit() {
 	 * backend, so the patch reaches git through a scratch file inside .git - the same route
 	 * the interactive rebase uses for its todo list.
 	 */
-	async function applyPatch(patchText: string, mode: 'stage' | 'unstage' | 'discard'): Promise<void> {
+	async function applyPatch(patchText: string, mode: TPatchMode): Promise<void> {
 		const patchFile = '.git/gityak-hunk.patch';
 
 		await writeFile(patchFile, patchText);
 
-		const args = ['apply', '--whitespace=nowarn'];
-
-		if (mode !== 'discard') {
-			args.push('--cached');
-		}
-
-		if (mode !== 'stage') {
-			args.push('-R');
-		}
-
-		await callGit(...args, patchFile);
+		await callGit('apply', '--whitespace=nowarn', ...PATCH_MODE_FLAGS[mode], patchFile);
 	}
 
 	// ── Commit ────────────────────────────────────────────────────────────────

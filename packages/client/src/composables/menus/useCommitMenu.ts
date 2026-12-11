@@ -6,6 +6,7 @@ import {useCommits} from '@/composables/useCommits';
 import {useBranches} from '@/composables/useBranches';
 import {useNotify} from '@/composables/useNotify';
 import {useUndo} from '@/composables/useUndo';
+import {backupWorkingTree, hardResetTransition} from '@/composables/undoTransitions';
 import {useCommitForm} from '@/composables/useCommitForm';
 import {useStashMenu} from '@/composables/menus/useStashMenu';
 import {EReferenceModalType} from '@/domain';
@@ -159,18 +160,27 @@ export function useCommitMenu(deps: IMenuDeps) {
 		}
 		else {
 			const resetAction = async (flag: string) => {
-				// --hard is recorded separately (it needs its own transition); only soft/mixed here.
+				const
+					shortSha = commit.hash.slice(0, 7),
+					reset = async (): Promise<void> => {
+						await callGit('reset', flag, commit.hash);
+					};
+
 				if (flag === '--hard') {
-					await callGit('reset', flag, commit.hash);
+					// The uncommitted changes go into the object database first, so undo can bring
+					// them back. Without a backup the reset still happens, unrecorded.
+					const backup = await backupWorkingTree(callGit).catch(() => null);
+
+					if (backup) {
+						await record(`reset --hard to ${shortSha}`, 'custom', reset,
+							before => hardResetTransition(commit.hash, before, backup.stashSha, backup.untracked));
+					}
+					else {
+						await reset();
+					}
 				}
 				else {
-					const
-						shortSha = commit.hash.slice(0, 7),
-						label = flag === '--soft' ? `reset --soft to ${shortSha}` : `reset to ${shortSha}`;
-
-					await record(label, 'soft', async () => {
-						await callGit('reset', flag, commit.hash);
-					});
+					await record(flag === '--soft' ? `reset --soft to ${shortSha}` : `reset to ${shortSha}`, 'soft', reset);
 				}
 
 				await deps.refreshAll();

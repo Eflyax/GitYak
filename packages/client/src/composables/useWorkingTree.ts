@@ -5,6 +5,9 @@ import {singleFlight} from '@/domain/services/singleFlight';
 import {useGit} from './useGit';
 import {useWebSocket} from './useWebSocket';
 import {useProject} from './useProject';
+import {useUndo} from './useUndo';
+import {backupFile, backupWorkingTree, discardAllTransition, discardFileTransition} from './undoTransitions';
+import type {IFileBackup, IWorkingTreeBackup} from './undoTransitions';
 
 export type TGitOperation = 'merge' | 'rebase' | 'cherry-pick' | 'revert';
 
@@ -228,19 +231,61 @@ export function useWorkingTree() {
 		return !stagedEntry && unstagedEntry?.status === EFileStatus.Added;
 	}
 
+	// A tracked file deleted in the working tree: discarding brings it back, so its undo deletes it.
+	function isMissing(filePath: string): boolean {
+		return status.value.unstaged.some(f => f.path === filePath && f.status === EFileStatus.Deleted);
+	}
+
+	// The backups below are taken before `record` reads its snapshot, within the same gesture:
+	// if one fails (an unreadable file), the discard still happens, unrecorded, as it always did.
+	// useUndo() is called inside the actions, not at the top: useUndo itself calls useWorkingTree().
 	async function discardFile(filePath: string): Promise<void> {
-		if (isUntracked(filePath)) {
-			await gitDeleteUntrackedFile(filePath);
+		const
+			untracked = isUntracked(filePath),
+			discard = untracked
+				? () => gitDeleteUntrackedFile(filePath)
+				: () => gitDiscardFile(filePath);
+
+		let backup: IFileBackup | null = null;
+		try {
+			backup = await backupFile(callGit, filePath, untracked ? 'untracked' : isMissing(filePath) ? 'missing' : 'tracked');
+		}
+		catch {
+			backup = null;
+		}
+
+		if (backup) {
+			const {blob, mode} = backup;
+
+			await useUndo().record(`${untracked ? 'delete' : 'discard'} ${filePath}`, 'custom', discard,
+				before => discardFileTransition(filePath, blob, mode, untracked, before));
 		}
 		else {
-			await gitDiscardFile(filePath);
+			await discard();
 		}
 
 		await loadStatus();
 	}
 
 	async function discardAllChanges(): Promise<void> {
-		await gitDiscardAllChanges();
+		let backup: IWorkingTreeBackup | null = null;
+		try {
+			backup = await backupWorkingTree(callGit);
+		}
+		catch {
+			backup = null;
+		}
+
+		if (backup) {
+			const {stashSha, untracked} = backup;
+
+			await useUndo().record('discard all changes', 'custom', () => gitDiscardAllChanges(),
+				before => discardAllTransition(before, stashSha, untracked));
+		}
+		else {
+			await gitDiscardAllChanges();
+		}
+
 		await loadStatus();
 	}
 
