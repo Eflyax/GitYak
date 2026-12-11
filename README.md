@@ -32,6 +32,16 @@ GitYak has a terminal panel (toolbar button or Ctrl+`) that opens your login she
 When GitYak runs through the standalone server in a browser, the terminal is off by default, because anyone with the server token would get a full shell on that machine. Start the server with `GITYAK_TERMINAL=1` to enable it. The server speaks plain `ws://`, so combining that with a non-loopback `GITYAK_HOST` exposes the shell (and the token) to the network unencrypted; keep the default `127.0.0.1`, or put the server behind a TLS proxy or an SSH tunnel.
 
 
+Undo / Redo
+---------------
+
+The toolbar Undo and Redo buttons (also in the command palette; Cmd+Z / Shift+Cmd+Z on macOS, Ctrl+Z / Ctrl+Shift+Z elsewhere) revert the last action made in GitYak: creating, deleting and renaming branches, checkout, creating and deleting tags, commit and amend, reset (soft, mixed, hard), squash, cherry-pick, revert, merge, rebase, pull (the local part), stash save/pop/apply/drop, and discarding a file, a hunk or all changes. Hard reset and discards keep your uncommitted work, so Undo brings it back. In text fields, the editor and the terminal the shortcut keeps its normal text-undo behaviour.
+
+Not covered: push, fetch, deleting remote branches or tags, and stage/unstage. While a merge, rebase or cherry-pick is stopped on conflicts, Undo is disabled; once it finishes, the whole operation is one undo step, and Abort discards it.
+
+If the repository changes outside GitYak (terminal, another client), the history is cleared and the buttons turn grey. Undo asks before replacing uncommitted changes. The history is per open project and does not survive switching projects or restarting.
+
+
 Releasing
 ---------------
 

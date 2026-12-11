@@ -143,7 +143,7 @@ export const CATEGORIES: ReadonlyArray<ICategory> = [
 				yes(), yes(), yes(), yes(), no(), yes(),
 			)},
 			{label: 'Reflog', cells: cells(
-				no(), yes(), no('gitkrakenReflog'), yes(), no(), yes(),
+				no('gityakUndo'), yes(), no('gitkrakenReflog'), yes(), no(), yes(),
 			)},
 		],
 	},
@@ -376,6 +376,9 @@ export const NOTES: Readonly<Record<string, INote>> = {
 	},
 	githubDesktopSearch: {
 		text: 'Not described in GitHub Desktop\'s documentation.',
+	},
+	gityakUndo: {
+		text: 'No reflog view; Undo/Redo reverts actions made in GitYak (branch, tag, commit, reset, merge, rebase, stash, discard).',
 	},
 	gitkrakenReflog: {
 		text: 'No reflog view; Undo and Redo cover recent actions.',
