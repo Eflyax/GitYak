@@ -1,6 +1,9 @@
 import ContextMenu from '@imengyu/vue3-context-menu';
 import {useGit} from '@/composables/useGit';
 import {useBranches} from '@/composables/useBranches';
+import {useTags} from '@/composables/useTags';
+import {useUndo} from '@/composables/useUndo';
+import {useWorkingTree} from '@/composables/useWorkingTree';
 import {useRebase} from '@/composables/useRebase';
 import {useNotify} from '@/composables/useNotify';
 import type {IMenuDeps, IRefContextTarget} from '@/composables/useContextMenu';
@@ -8,7 +11,10 @@ import {EReferenceModalType} from '@/domain';
 
 export function useBranchMenu(deps: IMenuDeps) {
 	const
-		{deleteTag, pushBranch, pushTag, merge} = useGit(),
+		{pushBranch, pushTag, merge} = useGit(),
+		{deleteTag} = useTags(),
+		{record} = useUndo(),
+		{loadStatus} = useWorkingTree(),
 		{deleteBranch, deleteRemoteBranch, deleteBranchBoth, branches, currentBranch, switchBranch, setUpstream} = useBranches(),
 		{open: openRebase} = useRebase(),
 		notify = useNotify();
@@ -35,11 +41,21 @@ export function useBranchMenu(deps: IMenuDeps) {
 
 		const targetIsCurrent = currentBranch.value?.name === target;
 
-		if (!targetIsCurrent) {
-			await switchBranch(target);
-		}
+		await record(`merge ${source} into ${target}`, 'checkout', async () => {
+			if (!targetIsCurrent) {
+				await switchBranch(target);
+			}
 
-		await merge(source);
+			try {
+				await merge(source);
+			}
+			catch (err) {
+				// A conflict leaves the merge open; record needs to see it before the rethrow.
+				await loadStatus();
+
+				throw err;
+			}
+		});
 		await deps.refreshAll();
 
 		return {success: true};

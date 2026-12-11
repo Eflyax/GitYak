@@ -3,6 +3,8 @@ import type {IBranch} from '@/domain';
 import {BRANCH_REF_FORMAT, parseBranchRefs} from '@/domain/services/branchRefs';
 import {singleFlight} from '@/domain/services/singleFlight';
 import {useGit} from './useGit';
+import {useUndo} from './useUndo';
+import type {TWorktreeMode} from './useUndo';
 
 const branches = ref<IBranch[]>([]);
 const currentBranch = ref<IBranch | null>(null);
@@ -54,18 +56,31 @@ export function useBranches() {
 		await loadBranches();
 	}
 
+	// useUndo() is called inside each action, not here: useUndo itself calls useBranches().
+	function record<T>(label: string, worktree: TWorktreeMode, run: () => Promise<T>): Promise<T> {
+		return useUndo().record(label, worktree, run);
+	}
+
 	async function switchBranch(name: string): Promise<void> {
-		await checkout(name);
+		await record(`checkout ${name}`, 'checkout', () => checkout(name));
 		await loadBranches();
 	}
 
 	async function createBranch(name: string, from?: string): Promise<void> {
-		await checkoutNewBranch(name, from);
+		await record(`create branch ${name}`, 'checkout', () => checkoutNewBranch(name, from));
+		await loadBranches();
+	}
+
+	/** `checkout -B`: points a local branch at `ref` and checks it out. */
+	async function checkoutForce(name: string, ref: string): Promise<void> {
+		await record(`checkout ${name}`, 'checkout', async () => {
+			await callGit('checkout', '-B', name, ref);
+		});
 		await loadBranches();
 	}
 
 	async function deleteBranch(name: string, force = false): Promise<void> {
-		await gitDeleteBranch(name, force);
+		await record(`delete branch ${name}`, 'none', () => gitDeleteBranch(name, force));
 		await loadBranches();
 	}
 
@@ -75,13 +90,14 @@ export function useBranches() {
 	}
 
 	async function deleteBranchBoth(name: string, remote?: string): Promise<void> {
-		await gitDeleteBranch(name, true);
+		// Only the local half is undoable; the remote delete is not recorded.
+		await record(`delete branch ${name}`, 'none', () => gitDeleteBranch(name, true));
 		await gitDeleteRemoteBranch(name, remote);
 		await loadBranches();
 	}
 
 	async function renameBranch(oldName: string, newName: string): Promise<void> {
-		await gitRenameBranch(oldName, newName);
+		await record(`rename branch ${oldName} to ${newName}`, 'none', () => gitRenameBranch(oldName, newName));
 		await loadBranches();
 	}
 
@@ -99,6 +115,7 @@ export function useBranches() {
 		loadBranches,
 		switchBranch,
 		createBranch,
+		checkoutForce,
 		deleteBranch,
 		deleteRemoteBranch,
 		deleteBranchBoth,

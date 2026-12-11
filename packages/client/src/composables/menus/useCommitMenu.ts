@@ -5,6 +5,7 @@ import {useWorkingTree} from '@/composables/useWorkingTree';
 import {useCommits} from '@/composables/useCommits';
 import {useBranches} from '@/composables/useBranches';
 import {useNotify} from '@/composables/useNotify';
+import {useUndo} from '@/composables/useUndo';
 import {useCommitForm} from '@/composables/useCommitForm';
 import {useStashMenu} from '@/composables/menus/useStashMenu';
 import {EReferenceModalType} from '@/domain';
@@ -17,6 +18,7 @@ export function useCommitMenu(deps: IMenuDeps) {
 		notify = useNotify(),
 		{loadStashes} = useStash(),
 		{loadStatus} = useWorkingTree(),
+		{record} = useUndo(),
 		{commits, commitMap, selectedHashes, loadCommits} = useCommits(),
 		{loadBranches, currentBranch} = useBranches(),
 		{prefill, amendMode} = useCommitForm(),
@@ -70,7 +72,21 @@ export function useCommitMenu(deps: IMenuDeps) {
 			(a, b) => (chainOrder.get(b) ?? 0) - (chainOrder.get(a) ?? 0),
 		);
 
-		await cherryPick(ordered);
+		await record(
+			`cherry-pick ${ordered.length} ${ordered.length === 1 ? 'commit' : 'commits'}`,
+			'soft',
+			async () => {
+				try {
+					await cherryPick(ordered);
+				}
+				catch (err) {
+					// A conflict leaves the cherry-pick open; record needs to see it before the rethrow.
+					await loadStatus();
+
+					throw err;
+				}
+			},
+		);
 		await deps.refreshAll();
 	}
 
@@ -99,7 +115,10 @@ export function useCommitMenu(deps: IMenuDeps) {
 			}
 		}
 
-		await callGit('reset', '--soft', parentHash);
+		// Only the reset is undoable; the commit the user makes from the prefilled form is its own entry.
+		await record(`squash ${filtered.length} commits`, 'soft', async () => {
+			await callGit('reset', '--soft', parentHash);
+		});
 
 		const summary = subjects[0] ?? 'Squashed commit';
 		const restSubjects = subjects.slice(1);
@@ -140,7 +159,20 @@ export function useCommitMenu(deps: IMenuDeps) {
 		}
 		else {
 			const resetAction = async (flag: string) => {
-				await callGit('reset', flag, commit.hash);
+				// --hard is recorded separately (it needs its own transition); only soft/mixed here.
+				if (flag === '--hard') {
+					await callGit('reset', flag, commit.hash);
+				}
+				else {
+					const
+						shortSha = commit.hash.slice(0, 7),
+						label = flag === '--soft' ? `reset --soft to ${shortSha}` : `reset to ${shortSha}`;
+
+					await record(label, 'soft', async () => {
+						await callGit('reset', flag, commit.hash);
+					});
+				}
+
 				await deps.refreshAll();
 			};
 
@@ -190,7 +222,17 @@ export function useCommitMenu(deps: IMenuDeps) {
 					onClick: revertEnabled
 						? async () => {
 							try {
-								await revertCommit(commit.hash);
+								await record(`revert ${commit.hash.slice(0, 7)}`, 'soft', async () => {
+									try {
+										await revertCommit(commit.hash);
+									}
+									catch (err) {
+										// A conflict leaves the revert open; record needs to see it before the rethrow.
+										await loadStatus();
+
+										throw err;
+									}
+								});
 							}
 							finally {
 								await deps.refreshAll();

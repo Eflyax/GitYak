@@ -4,6 +4,7 @@ import {useGit} from '@/composables/useGit';
 import {useCommitForm} from '@/composables/useCommitForm';
 import {useWorkingTree} from '@/composables/useWorkingTree';
 import {useCommits} from '@/composables/useCommits';
+import {useUndo} from '@/composables/useUndo';
 import {GitError} from '@/domain';
 
 const isCommitting = ref(false);
@@ -23,8 +24,9 @@ export const useCommitAction: () => IUseCommitAction = () => {
 	const
 		{commit} = useGit(),
 		{commitSummary, commitDescription, amendMode, noVerify, resetForm} = useCommitForm(),
-		{loadStatus} = useWorkingTree(),
-		{loadCommits} = useCommits();
+		{loadStatus, operationKind} = useWorkingTree(),
+		{loadCommits} = useCommits(),
+		{record} = useUndo();
 
 	function buildMessage(): string {
 		const
@@ -44,7 +46,22 @@ export const useCommitAction: () => IUseCommitAction = () => {
 		try {
 			// A successful commit never interrupts the user - even if the hook
 			// printed diagnostics, the commit just gets created.
-			await commit(buildMessage(), {amend: amendMode.value, noVerify: noVerify.value});
+			const
+				message = buildMessage(),
+				amend = amendMode.value,
+				run = async (): Promise<void> => {
+					await commit(message, {amend, noVerify: noVerify.value});
+				};
+
+			if (operationKind.value !== null) {
+				// Concludes a merge/rebase/cherry-pick: the pending entry closes when the operation ends.
+				await run();
+			}
+			else {
+				const firstLine = message.split('\n')[0] ?? '';
+
+				await record(`${amend ? 'amend' : 'commit'} "${firstLine}"`, 'soft', run);
+			}
 
 			resetForm();
 			await Promise.all([loadStatus(), loadCommits()]);

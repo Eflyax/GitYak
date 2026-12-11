@@ -4,6 +4,7 @@ import {useBranches} from './useBranches';
 import {useWorkingTree} from './useWorkingTree';
 import {useCommits} from './useCommits';
 import {useStash} from './useStash';
+import {useUndo} from './useUndo';
 
 export type TRebaseAction = 'pick' | 'reword' | 'squash' | 'fixup' | 'drop';
 
@@ -29,6 +30,7 @@ export function useRebase() {
 	const {loadStatus, conflictDetected} = useWorkingTree();
 	const {loadCommits, selectCommit} = useCommits();
 	const {loadStashes} = useStash();
+	const {record} = useUndo();
 
 	// A source branch whose tip is already the merge base has nothing to replay, so
 	// there is no plan to edit - but the rebase still moves the branch: it fast-forwards
@@ -37,11 +39,13 @@ export function useRebase() {
 		running.value = true;
 
 		try {
-			if (currentBranch.value?.name !== src) {
-				await switchBranch(src);
-			}
+			await record(`fast-forward ${src} to ${tgt}`, 'checkout', async () => {
+				if (currentBranch.value?.name !== src) {
+					await switchBranch(src);
+				}
 
-			await rebaseOnto(tgt);
+				await rebaseOnto(tgt);
+			});
 			await Promise.all([loadCommits(), loadBranches(), loadStashes(), loadStatus()]);
 		}
 		finally {
@@ -158,29 +162,47 @@ export function useRebase() {
 		running.value = true;
 
 		try {
-			if (currentBranch.value?.name !== source.value) {
-				await switchBranch(source.value);
-			}
+			const
+				src = source.value,
+				tgt = target.value;
 
-			const {todo, messages} = buildTodo();
-
-			for (const message of messages) {
-				await writeFile(message.path, message.content);
-			}
-
-			await writeFile(TODO_PATH, todo);
-
-			show.value = false;
+			// A conflict pauses the rebase. The pause is rethrown through `record` so it opens a
+			// pending entry (the rebase is not over), and swallowed again right after.
+			let paused = false;
 
 			try {
-				await rebaseInteractive(target.value, TODO_PATH);
+				await record(`rebase ${src} onto ${tgt}`, 'checkout', async () => {
+					if (currentBranch.value?.name !== src) {
+						await switchBranch(src);
+					}
+
+					const {todo, messages} = buildTodo();
+
+					for (const message of messages) {
+						await writeFile(message.path, message.content);
+					}
+
+					await writeFile(TODO_PATH, todo);
+
+					show.value = false;
+
+					try {
+						await rebaseInteractive(tgt, TODO_PATH);
+					}
+					catch (err) {
+						// loadStatus must run before the rethrow so `record` sees the paused operation.
+						await loadStatus();
+
+						paused = conflictDetected.value;
+
+						throw err;
+					}
+				});
 			}
 			catch (err) {
 				// A conflict pauses the rebase and exits non-zero - that's expected;
 				// hand off to the staging panel. Re-throw anything that isn't a pause.
-				await loadStatus();
-
-				if (!conflictDetected.value) throw err;
+				if (!paused) throw err;
 
 				selectCommit('WORKING_TREE');
 			}

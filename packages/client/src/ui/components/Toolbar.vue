@@ -102,6 +102,7 @@ import {useGit} from '@/composables/useGit';
 import {useCommits} from '@/composables/useCommits';
 import {useStash} from '@/composables/useStash';
 import {useWorkingTree} from '@/composables/useWorkingTree';
+import {useUndo} from '@/composables/useUndo';
 import {useLayout} from '@/composables/useLayout';
 import {useConnectionStatus} from '@/composables/useConnectionStatus';
 import {useCommands} from '@/composables/useCommands';
@@ -119,6 +120,7 @@ const
 	{selectedHashes, loadCommits} = useCommits(),
 	{stashes, stashSave, stashPop} = useStash(),
 	{loadStatus} = useWorkingTree(),
+	{record, touch} = useUndo(),
 	{toggleActivityLog, toggleSettings} = useLayout(),
 	{isConnecting, isReconnecting} = useConnectionStatus(),
 	{registerCommand, unregisterCommand} = useCommands(),
@@ -188,6 +190,7 @@ async function handleFetch(): Promise<void> {
 
 	try {
 		await fetch();
+		await touch();
 		await Promise.all([loadCommits(), loadBranches()]);
 		notify.success('Fetch successful');
 	}
@@ -199,11 +202,25 @@ async function handleFetch(): Promise<void> {
 	}
 }
 
+function recordPull(run: () => Promise<unknown>): Promise<void> {
+	return record('pull', 'checkout', async () => {
+		try {
+			await run();
+		}
+		catch (err) {
+			// A conflicting pull leaves a merge open; record needs to see it before the rethrow.
+			await loadStatus();
+
+			throw err;
+		}
+	});
+}
+
 async function handlePull(): Promise<void> {
 	isPulling.value = true;
 
 	try {
-		await pull();
+		await recordPull(() => pull());
 		await Promise.all([loadCommits(), loadBranches()]);
 		notify.success('Pull successful');
 	}
@@ -220,6 +237,7 @@ async function handlePush(force = false): Promise<void> {
 
 	try {
 		await push(undefined, currentBranch.value?.name, force);
+		await touch();
 		await Promise.all([loadCommits(), loadBranches()]);
 		notify.success('Push successful');
 	}
@@ -261,7 +279,7 @@ async function handlePushRejectedChoice(action: 'force' | 'pull'): Promise<void>
 	isPulling.value = true;
 
 	try {
-		await callGit('pull', '--ff-only');
+		await recordPull(() => callGit('pull', '--ff-only'));
 		await Promise.all([loadCommits(), loadBranches(), loadStatus()]);
 		await handlePush(false);
 	}

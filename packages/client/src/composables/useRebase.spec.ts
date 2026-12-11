@@ -13,7 +13,9 @@ const
 	loadCommits = vi.fn<() => Promise<void>>(),
 	selectCommit = vi.fn<(hash: string) => void>(),
 	loadStashes = vi.fn<() => Promise<void>>(),
-	currentBranch = ref<{name: string} | null>(null);
+	currentBranch = ref<{name: string} | null>(null),
+	conflictDetected = ref(false),
+	record = vi.fn(async (_label: string, _worktree: string, run: () => Promise<unknown>) => run());
 
 vi.mock('./useGit', () => ({
 	useGit: () => ({mergeBase, logRange, rebaseOnto, rebaseInteractive, writeFile}),
@@ -24,11 +26,15 @@ vi.mock('./useBranches', () => ({
 }));
 
 vi.mock('./useWorkingTree', () => ({
-	useWorkingTree: () => ({loadStatus, conflictDetected: ref(false)}),
+	useWorkingTree: () => ({loadStatus, conflictDetected}),
 }));
 
 vi.mock('./useCommits', () => ({
 	useCommits: () => ({loadCommits, selectCommit}),
+}));
+
+vi.mock('./useUndo', () => ({
+	useUndo: () => ({record}),
 }));
 
 vi.mock('./useStash', () => ({
@@ -44,6 +50,12 @@ beforeEach(() => {
 	useRebase().close();
 	currentBranch.value = {name: 'master'};
 	mergeBase.mockResolvedValue('b'.repeat(40));
+	conflictDetected.value = false;
+	rebaseOnto.mockReset();
+	rebaseInteractive.mockReset();
+	switchBranch.mockReset();
+	loadStatus.mockReset();
+	record.mockImplementation(async (_label, _worktree, run) => run());
 });
 
 describe('useRebase.open', () => {
@@ -95,5 +107,93 @@ describe('useRebase.open', () => {
 		await expect(open('hotfix/GOV-269', 'master')).rejects.toThrow('git rebase exited 1');
 		expect(show.value).toBe(false);
 		expect(running.value).toBe(false);
+	});
+});
+
+describe('useRebase undo recording', () => {
+	it('records execute once and switches branch inside the record', async () => {
+		logRange.mockResolvedValue([COMMIT]);
+		await useRebase().open('feat', 'main');
+
+		const insideRecord: Array<boolean> = [];
+		let inRecord = false;
+
+		record.mockImplementation(async (_label, _worktree, run) => {
+			inRecord = true;
+			try {
+				return await run();
+			}
+			finally {
+				inRecord = false;
+			}
+		});
+		switchBranch.mockImplementation(async () => {
+			insideRecord.push(inRecord);
+		});
+
+		await useRebase().execute();
+
+		expect(record).toHaveBeenCalledTimes(1);
+		expect(record).toHaveBeenCalledWith('rebase feat onto main', 'checkout', expect.any(Function));
+		expect(switchBranch).toHaveBeenCalledWith('feat');
+		expect(insideRecord).toEqual([true]);
+	});
+
+	it('records fastForward', async () => {
+		logRange.mockResolvedValue([]);
+
+		await useRebase().open('feat', 'main');
+
+		expect(record).toHaveBeenCalledWith('fast-forward feat to main', 'checkout', expect.any(Function));
+	});
+
+	it('reloads status before rethrowing a conflict so record sees the operation', async () => {
+		logRange.mockResolvedValue([COMMIT]);
+		await useRebase().open('feat', 'main');
+
+		const calls: Array<string> = [];
+
+		loadStatus.mockImplementation(async () => {
+			calls.push('loadStatus');
+			conflictDetected.value = false;
+		});
+		rebaseInteractive.mockRejectedValue(new Error('boom'));
+		record.mockImplementation(async (_label, _worktree, run) => {
+			try {
+				return await run();
+			}
+			catch (error) {
+				calls.push('record-saw-error');
+				throw error;
+			}
+		});
+
+		await expect(useRebase().execute()).rejects.toThrow('boom');
+		expect(calls.slice(0, 2)).toEqual(['loadStatus', 'record-saw-error']);
+	});
+
+	it('hands a paused rebase to the staging panel but lets record see the failure', async () => {
+		logRange.mockResolvedValue([COMMIT]);
+		await useRebase().open('feat', 'main');
+
+		let recordRejected = false;
+
+		loadStatus.mockImplementation(async () => {
+			conflictDetected.value = true;
+		});
+		rebaseInteractive.mockRejectedValue(new Error('conflict'));
+		record.mockImplementation(async (_label, _worktree, run) => {
+			try {
+				return await run();
+			}
+			catch (error) {
+				recordRejected = true;
+				throw error;
+			}
+		});
+
+		await expect(useRebase().execute()).resolves.toBeUndefined();
+		expect(recordRejected).toBe(true);
+		expect(selectCommit).toHaveBeenCalledWith('WORKING_TREE');
 	});
 });

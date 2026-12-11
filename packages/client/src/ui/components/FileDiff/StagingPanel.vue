@@ -298,6 +298,7 @@
 import {ref, computed, useTemplateRef, onMounted, onUnmounted, nextTick} from 'vue';
 import {NButton, NInput, NSpin, NVirtualList} from 'naive-ui';
 import {useWorkingTree} from '@/composables/useWorkingTree';
+import {useUndo} from '@/composables/useUndo';
 import {useStagingActions} from '@/composables/useStagingActions';
 import {useBranches} from '@/composables/useBranches';
 import {useCommits} from '@/composables/useCommits';
@@ -319,6 +320,7 @@ const emit = defineEmits<{
 	openDiff: [filePath: string]
 }>();
 
+const {discardPending} = useUndo();
 const {status, loadStatus, discardAllChanges, conflictDetected, operationKind, isStaging} = useWorkingTree();
 const {stageFile, stageAll, unstageAll, unstageFile} = useStagingActions();
 const {currentBranch, loadBranches} = useBranches();
@@ -506,6 +508,9 @@ async function refreshAfterOp(): Promise<void> {
 }
 
 async function handleAbort(): Promise<void> {
+	// An aborted operation leaves nothing to undo.
+	discardPending();
+
 	switch (operationKind.value) {
 		case 'rebase': await rebaseAbort(); break;
 		case 'cherry-pick': await cherryPickAbort(); break;

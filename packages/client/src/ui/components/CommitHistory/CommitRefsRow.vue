@@ -137,8 +137,8 @@ import {useStash} from '@/composables/useStash';
 import {useDragRef} from '@/composables/useDragRef';
 import {useNotify} from '@/composables/useNotify';
 
-const {currentBranch, branches, switchBranch, createBranch, loadBranches} = useBranches();
-const {checkout, callGit} = useGit();
+const {currentBranch, branches, switchBranch, createBranch, checkoutForce, loadBranches} = useBranches();
+const {callGit} = useGit();
 const {loadCommits, selectCommit} = useCommits();
 const {hasChanges, loadStatus} = useWorkingTree();
 const {stashSave} = useStash();
@@ -342,7 +342,7 @@ function onRefDrop(e: DragEvent, ref: IMergedRef): void {
 
 async function handleDblClick(ref: IMergedRef): Promise<void> {
 	if (!ref.isBranch) {
-		await checkout(ref.name);
+		await switchBranch(ref.name);
 		await Promise.all([loadBranches(), loadCommits(), loadStatus()]);
 
 		return;
@@ -372,7 +372,7 @@ async function handleDblClick(ref: IMergedRef): Promise<void> {
 			await switchBranch(ref.name);
 		}
 		else if (localExists) {
-			await callGit('checkout', '-B', ref.name, props.commit.hash);
+			await checkoutForce(ref.name, props.commit.hash);
 		}
 		else {
 			await createBranch(ref.name, `${remote}/${ref.name}`);
