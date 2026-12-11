@@ -6,7 +6,7 @@ import type {IBenchmark, ICategory, ICell, IClient, INote, TClientId} from './mo
 export const CHECKED_ON = '2026-12-10';
 
 export const CLIENTS: ReadonlyArray<IClient> = [
-	{id: 'gityak', name: 'GitYak', version: '2.9.3', url: '/'},
+	{id: 'gityak', name: 'GitYak', version: '2.11.0', url: '/'},
 	{id: 'gitcomet', name: 'GitComet', version: '0.3.6', url: 'https://gitcomet.dev/'},
 	{id: 'gitkraken', name: 'GitKraken', version: '12.7.1', url: 'https://www.gitkraken.com/'},
 	{id: 'tower', name: 'Tower', version: 'Mac 18.5 · Win 16.0', url: 'https://www.git-tower.com/'},
