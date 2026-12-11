@@ -75,7 +75,8 @@ export function useCommitMenu(deps: IMenuDeps) {
 
 		await record(
 			`cherry-pick ${ordered.length} ${ordered.length === 1 ? 'commit' : 'commits'}`,
-			'soft',
+			// Like a checkout: undo takes the picked changes out of the working tree as well.
+			'checkout',
 			async () => {
 				try {
 					await cherryPick(ordered);
@@ -232,7 +233,7 @@ export function useCommitMenu(deps: IMenuDeps) {
 					onClick: revertEnabled
 						? async () => {
 							try {
-								await record(`revert ${commit.hash.slice(0, 7)}`, 'soft', async () => {
+								await record(`revert ${commit.hash.slice(0, 7)}`, 'checkout', async () => {
 									try {
 										await revertCommit(commit.hash);
 									}
