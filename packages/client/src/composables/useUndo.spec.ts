@@ -473,6 +473,36 @@ describe('useUndo.undo checks', () => {
 		expect(useUndo().undoLabel.value).toBeNull();
 	});
 
+	it('refreshes the views after an external change and after a missing object', async () => {
+		await recordDeleteBranch();
+		repo.refs.set('refs/heads/main', SHA_B);
+
+		expect(await useUndo().undo()).toEqual({status: 'external'});
+		expect(loadBranches).toHaveBeenCalledOnce();
+		expect(loadCommits).toHaveBeenCalledOnce();
+		expect(loadStatus).toHaveBeenCalledOnce();
+		expect(loadStashes).toHaveBeenCalledOnce();
+
+		vi.clearAllMocks();
+		callGit.mockImplementation(fakeGit);
+		repo.refs.set('refs/heads/feature/x', SHA_F);
+		await recordDeleteBranch();
+		repo.missing.add(SHA_F);
+
+		expect(await useUndo().undo()).toMatchObject({status: 'missing-object'});
+		expect(loadBranches).toHaveBeenCalledOnce();
+		expect(loadStatus).toHaveBeenCalledOnce();
+	});
+
+	it('refreshes the views when reading the current state fails', async () => {
+		await recordDeleteBranch();
+		repo.rejectOnce = 'for-each-ref';
+
+		expect(await useUndo().undo()).toMatchObject({status: 'failed', label: 'delete branch feature/x'});
+		expect(loadBranches).toHaveBeenCalledOnce();
+		expect(useUndo().undoLabel.value).toBe('delete branch feature/x');
+	});
+
 	it('refreshes branches, commits, status and stashes after a transition', async () => {
 		await recordDeleteBranch();
 
@@ -482,6 +512,51 @@ describe('useUndo.undo checks', () => {
 		expect(loadCommits).toHaveBeenCalled();
 		expect(loadStatus).toHaveBeenCalled();
 		expect(loadStashes).toHaveBeenCalled();
+	});
+});
+
+describe('useUndo busy reasons', () => {
+	it('reports busy with reason action while a recorded action is still running', async () => {
+		await recordDeleteBranch();
+
+		let release!: () => void;
+		const running = useUndo().record('create tag v1', 'none', () => new Promise<void>(resolve => {
+			release = resolve;
+		}));
+		await settle();
+
+		try {
+			expect(await useUndo().undo()).toEqual({status: 'busy', reason: 'action'});
+		}
+		finally {
+			release();
+			await running;
+		}
+	});
+
+	it('reports busy with reason action while another undo is running', async () => {
+		await recordDeleteBranch();
+
+		let release!: () => void;
+		repo.onCall = args => {
+			if (args[0] === 'cat-file') {
+				repo.onCall = null;
+				callGit.mockImplementationOnce(() => new Promise<string>(resolve => {
+					release = () => resolve('');
+				}));
+			}
+		};
+		const first = useUndo().undo();
+		await settle();
+
+		try {
+			expect(await useUndo().redo()).toEqual({status: 'empty'});
+			expect(await useUndo().undo()).toEqual({status: 'busy', reason: 'action'});
+		}
+		finally {
+			release?.();
+			await first;
+		}
 	});
 });
 
@@ -524,12 +599,67 @@ describe('useUndo transitions: none', () => {
 
 		await useUndo().undo();
 
+		// HEAD's branch and HEAD go first: a failure later never leaves HEAD on a deleted ref.
 		expect(writes()).toEqual([
-			['update-ref', '-d', 'refs/heads/new'],
 			['update-ref', 'refs/heads/old', SHA_A],
 			['symbolic-ref', 'HEAD', 'refs/heads/old'],
+			['update-ref', '-d', 'refs/heads/new'],
 		]);
 		expect(repo.symbolic).toBe('refs/heads/old');
+	});
+
+	it('deletes a ref that blocks HEAD\'s branch by name (feat/x vs feat) before writing it', async () => {
+		repo.refs = new Map([['refs/heads/feat', SHA_A]]);
+		repo.symbolic = 'refs/heads/feat';
+		await useUndo().record('rename branch feat to feat/x', 'none', async () => {
+			repo.refs.delete('refs/heads/feat');
+			repo.refs.set('refs/heads/feat/x', SHA_A);
+			repo.symbolic = 'refs/heads/feat/x';
+		});
+		callGit.mockClear();
+
+		await useUndo().undo();
+
+		expect(writes()).toEqual([
+			['update-ref', '-d', 'refs/heads/feat/x'],
+			['update-ref', 'refs/heads/feat', SHA_A],
+			['symbolic-ref', 'HEAD', 'refs/heads/feat'],
+		]);
+	});
+
+	it('moves HEAD off a branch before deleting it when undoing create branch', async () => {
+		await useUndo().record('create branch new', 'checkout', async () => {
+			repo.refs.set('refs/heads/new', SHA_A);
+			repo.symbolic = 'refs/heads/new';
+		});
+		callGit.mockClear();
+
+		expect(await useUndo().undo()).toEqual({status: 'done', label: 'create branch new'});
+
+		expect(writes()).toEqual([
+			['read-tree', '-m', '-u', SHA_A, SHA_A],
+			['symbolic-ref', 'HEAD', 'refs/heads/main'],
+			['update-ref', '-d', 'refs/heads/new'],
+			['read-tree', TREE_1],
+		]);
+		expect(repo.refs.has('refs/heads/new')).toBe(false);
+	});
+
+	it('detaches HEAD before deleting the branch it pointed at', async () => {
+		repo.symbolic = null;
+		repo.detachedSha = SHA_C;
+		await useUndo().record('create branch new', 'checkout', async () => {
+			repo.refs.set('refs/heads/new', SHA_C);
+			repo.symbolic = 'refs/heads/new';
+		});
+		callGit.mockClear();
+
+		await useUndo().undo();
+
+		expect(writes().filter(([command]) => command !== 'read-tree')).toEqual([
+			['update-ref', '--no-deref', 'HEAD', SHA_C],
+			['update-ref', '-d', 'refs/heads/new'],
+		]);
 	});
 
 	it('restores a detached HEAD with update-ref --no-deref', async () => {
@@ -816,6 +946,56 @@ describe('useUndo writes only what the entry changed (R12)', () => {
 	});
 });
 
+describe('useUndo branchesOnly entries (pull)', () => {
+	async function recordPull(): Promise<void> {
+		await useUndo().record('pull', 'checkout', async () => {
+			repo.refs.set('refs/heads/main', SHA_B);
+			// Auto-followed by the fetch half of the pull.
+			repo.refs.set('refs/tags/v2', SHA_B);
+		}, undefined, {branchesOnly: true});
+		callGit.mockClear();
+	}
+
+	it('undo moves the branch back and keeps a tag the pull fetched', async () => {
+		await recordPull();
+
+		expect(await useUndo().undo()).toEqual({status: 'done', label: 'pull'});
+
+		expect(commands('update-ref')).toEqual([['update-ref', 'refs/heads/main', SHA_A]]);
+		expect(repo.refs.get('refs/heads/main')).toBe(SHA_A);
+		expect(repo.refs.get('refs/tags/v2')).toBe(SHA_B);
+	});
+
+	it('redo moves the branch forward again', async () => {
+		await recordPull();
+		await useUndo().undo();
+		callGit.mockClear();
+
+		expect(await useUndo().redo()).toEqual({status: 'done', label: 'pull'});
+
+		expect(commands('update-ref')).toEqual([['update-ref', 'refs/heads/main', SHA_B]]);
+		expect(repo.refs.get('refs/tags/v2')).toBe(SHA_B);
+	});
+
+	it('a pending pull keeps the option once it is closed', async () => {
+		await expect(useUndo().record('pull', 'checkout', async () => {
+			repo.refs.set('refs/tags/v2', SHA_B);
+			operationKind.value = 'merge';
+			repo.index = null;
+			throw new Error('CONFLICT');
+		}, undefined, {branchesOnly: true})).rejects.toThrow('CONFLICT');
+
+		repo.refs.set('refs/heads/main', SHA_C);
+		repo.index = TREE_2;
+		operationKind.value = null;
+		await settle();
+
+		expect(await useUndo().undo()).toEqual({status: 'done', label: 'pull'});
+		expect(repo.refs.get('refs/heads/main')).toBe(SHA_A);
+		expect(repo.refs.get('refs/tags/v2')).toBe(SHA_B);
+	});
+});
+
 describe('useUndo partial failures (M6)', () => {
 	it('reports failed when a built-in step rejects and a retry finishes from the partial state', async () => {
 		await useUndo().record('commit "x"', 'soft', commit(SHA_B, TREE_2));
@@ -891,7 +1071,7 @@ describe('useUndo pending entries', () => {
 		await startConflictedMerge();
 
 		expect(useUndo().undoLabel.value).toBe('delete branch feature/x');
-		expect(await useUndo().undo()).toEqual({status: 'busy'});
+		expect(await useUndo().undo()).toEqual({status: 'busy', reason: 'operation'});
 	});
 
 	it('verify() leaves the stack alone while an entry is pending', async () => {
@@ -1013,6 +1193,42 @@ describe('useUndo project switch', () => {
 		expect(useUndo().redoLabel.value).toBeNull();
 	});
 
+	it('drops the entry instead of moving it when the project changes while the last write runs', async () => {
+		await recordDeleteBranch();
+		repo.onCall = args => {
+			if (args[0] === 'update-ref') {
+				currentProject.value = {id: 'p2'};
+			}
+		};
+		callGit.mockClear();
+
+		const outcome = await useUndo().undo();
+
+		expect(outcome).toEqual({status: 'external'});
+		expect(useUndo().undoLabel.value).toBeNull();
+		expect(useUndo().redoLabel.value).toBeNull();
+		expect(useUndo().reason.value).toBeNull();
+		expect(loadBranches).not.toHaveBeenCalled();
+	});
+
+	it('clears instead of keeping a retry baseline when the project changes during a failing write', async () => {
+		await useUndo().record('commit "x"', 'soft', commit(SHA_B, TREE_2));
+		repo.rejectOnce = 'reset --soft';
+		repo.onCall = args => {
+			if (args[0] === 'reset') {
+				currentProject.value = {id: 'p2'};
+			}
+		};
+		callGit.mockClear();
+
+		const outcome = await useUndo().undo();
+
+		expect(outcome).toEqual({status: 'external'});
+		expect(useUndo().undoLabel.value).toBeNull();
+		expect(useUndo().redoLabel.value).toBeNull();
+		expect(useUndo().reason.value).toBeNull();
+		expect(loadBranches).not.toHaveBeenCalled();
+	});
 
 	it('clears the stacks when the current project changes', async () => {
 		await recordDeleteBranch();

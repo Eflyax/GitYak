@@ -27,7 +27,9 @@ export function useRepoWatch() {
 
 		refreshTimer = setTimeout(() => {
 			void Promise.all([loadCommits(), loadBranches(), loadStatus()])
-				.then(() => useUndo().verify());
+				.then(() => useUndo().verify())
+				// The next event or window focus refreshes again; a failure here has no one to report to.
+				.catch(() => {});
 		}, REFRESH_DEBOUNCE_MS);
 	}
 

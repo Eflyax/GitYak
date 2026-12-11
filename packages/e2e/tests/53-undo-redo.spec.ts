@@ -71,8 +71,8 @@ async function clickRedo(page: Page, label: string | RegExp): Promise<void> {
 }
 
 // Undo that would overwrite uncommitted work asks first; the dialog names the file count.
-async function confirmOverwrite(page: Page): Promise<void> {
-	await expect(page.getByText(/Undo will replace your uncommitted changes in \d+ files\. Continue\?/))
+async function confirmOverwrite(page: Page, files: '1 file' | `${number} files`): Promise<void> {
+	await expect(page.getByText(`Undo will replace your uncommitted changes in ${files}. Continue?`))
 		.toBeVisible({timeout: 10_000});
 	await byTestId(page, 'confirm-dialog-yes-btn').click();
 }
@@ -195,7 +195,7 @@ test('undo of a hard reset asks first, then brings back the commit and the uncom
 
 	await clickUndo(page, `reset --hard to ${initialSha.slice(0, 7)}`);
 	// The untracked file survived the reset, so undo would overwrite something: it asks.
-	await confirmOverwrite(page);
+	await confirmOverwrite(page, '1 file');
 
 	await expect.poll(() => head(repo), {timeout: 10_000}).toBe(secondSha);
 	expect(repo.run('branch --show-current').trim()).toBe('master');
@@ -339,7 +339,7 @@ test('undo of a stash pop puts the stash back and removes its files, redo pops i
 
 	await clickUndo(page, /^Undo: pop stash /);
 	// The popped changes are uncommitted work now, so undo asks before removing them.
-	await confirmOverwrite(page);
+	await confirmOverwrite(page, '2 files');
 
 	await expect.poll(() => repo.run('stash list').trim().split('\n').filter(Boolean).length, {timeout: 10_000})
 		.toBe(1);

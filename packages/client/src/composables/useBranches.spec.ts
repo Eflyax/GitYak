@@ -85,8 +85,9 @@ describe('useBranches undo recording', () => {
 	it('runs the remote delete of deleteBranchBoth after the record resolved', async () => {
 		await useBranches().deleteBranchBoth('f', 'origin');
 
-		expect(record).toHaveBeenCalledWith('delete branch f', 'none', expect.any(Function));
+		// Only the local half is undoable, and the label says so.
+		expect(record).toHaveBeenCalledWith('delete local branch f', 'none', expect.any(Function));
 		expect(gitDeleteBranch).toHaveBeenCalledWith('f', true);
-		expect(order).toEqual(['record:delete branch f', 'record-done', 'remote-delete']);
+		expect(order).toEqual(['record:delete local branch f', 'record-done', 'remote-delete']);
 	});
 });

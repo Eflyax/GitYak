@@ -1,4 +1,4 @@
-import {describe, it, expect, vi} from 'vitest';
+import {describe, it, expect, vi, afterEach} from 'vitest';
 import {isTerminalTarget, isTypingTarget, useKeyboard} from './useKeyboard';
 import {useCommands} from './useCommands';
 
@@ -41,6 +41,10 @@ describe('isTypingTarget', () => {
 		expect(isTypingTarget(targetMatching('.monaco-editor'))).toBe(true);
 	});
 
+	it('covers any editable contenteditable value except "false"', () => {
+		expect(isTypingTarget(targetMatching('[contenteditable]:not([contenteditable="false"])'))).toBe(true);
+	});
+
 	it('is false for a button, no target or a non-element', () => {
 		expect(isTypingTarget(targetMatching('nothing'))).toBe(false);
 		expect(isTypingTarget(null)).toBe(false);
@@ -49,6 +53,10 @@ describe('isTypingTarget', () => {
 });
 
 describe('keyboard handler typing guard', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
 	function setup(commandId: string) {
 		const executeCommand = vi.fn();
 		const handlers: Array<(e: KeyboardEvent) => void> = [];

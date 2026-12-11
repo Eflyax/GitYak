@@ -91,7 +91,7 @@ export function useBranches() {
 
 	async function deleteBranchBoth(name: string, remote?: string): Promise<void> {
 		// Only the local half is undoable; the remote delete is not recorded.
-		await record(`delete branch ${name}`, 'none', () => gitDeleteBranch(name, true));
+		await record(`delete local branch ${name}`, 'none', () => gitDeleteBranch(name, true));
 		await gitDeleteRemoteBranch(name, remote);
 		await loadBranches();
 	}

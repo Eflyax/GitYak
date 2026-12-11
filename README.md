@@ -35,7 +35,7 @@ When GitYak runs through the standalone server in a browser, the terminal is off
 Undo / Redo
 ---------------
 
-The toolbar Undo and Redo buttons (also in the command palette; Cmd+Z / Shift+Cmd+Z on macOS, Ctrl+Z / Ctrl+Shift+Z elsewhere) revert the last action made in GitYak: creating, deleting and renaming branches, checkout, creating and deleting tags, commit and amend, reset (soft, mixed, hard), squash, cherry-pick, revert, merge, rebase, pull (the local part), stash save/pop/apply/drop, and discarding a file, a hunk or all changes. Hard reset and discards keep your uncommitted work, so Undo brings it back. In text fields, the editor and the terminal the shortcut keeps its normal text-undo behaviour.
+The toolbar Undo and Redo buttons (also in the command palette; Cmd+Z / Shift+Cmd+Z on macOS, Ctrl+Z / Ctrl+Shift+Z elsewhere) revert the last action made in GitYak: creating, deleting and renaming branches, checkout, creating and deleting tags, commit and amend, reset (soft, mixed, hard), squash, cherry-pick, revert, merge, rebase, pull (the local part), stash save/pop/apply/drop, and discarding a file, a hunk or all changes. Undo of a hard reset or a discard brings the discarded changes back. In text fields, the editor and the terminal the shortcut keeps its normal text-undo behaviour.
 
 Not covered: push, fetch, deleting remote branches or tags, and stage/unstage. While a merge, rebase or cherry-pick is stopped on conflicts, Undo is disabled; once it finishes, the whole operation is one undo step, and Abort discards it.
 

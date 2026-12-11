@@ -87,7 +87,7 @@
 		<ConfirmDialog
 			v-model:show="showUndoConfirm"
 			:title="pendingConfirm?.direction === 'redo' ? 'Redo' : 'Undo'"
-			:message="`${pendingConfirm?.direction === 'redo' ? 'Redo' : 'Undo'} will replace your uncommitted changes in ${pendingConfirm?.dirtyFiles ?? 0} files. Continue?`"
+			:message="undoConfirmMessage"
 			@confirm="handleUndoConfirm"
 		/>
 
@@ -213,6 +213,7 @@ async function handleFetch(): Promise<void> {
 }
 
 function recordPull(run: () => Promise<unknown>): Promise<void> {
+	// branchesOnly: tags the fetch half auto-followed are remote state and survive the undo.
 	return record('pull', 'checkout', async () => {
 		try {
 			await run();
@@ -223,7 +224,7 @@ function recordPull(run: () => Promise<unknown>): Promise<void> {
 
 			throw err;
 		}
-	});
+	}, undefined, {branchesOnly: true});
 }
 
 async function handlePull(): Promise<void> {
@@ -321,17 +322,13 @@ async function handlePop(): Promise<void> {
 	}
 }
 
-async function refreshAfterUndo(): Promise<void> {
-	await Promise.all([loadCommits(), loadBranches(), loadStatus()]);
-}
-
 async function runUndoRedo(direction: 'undo' | 'redo', force = false): Promise<void> {
 	const verb = direction === 'undo' ? 'Undone' : 'Redone';
 	const outcome = await (direction === 'undo' ? undo({force}) : redo({force}));
 
+	// useUndo already reloaded branches, commits, status and stashes.
 	switch (outcome.status) {
 		case 'done':
-			await refreshAfterUndo();
 			notify.success(`${verb}: ${outcome.label}`);
 			break;
 		case 'needs-confirm':
@@ -339,19 +336,18 @@ async function runUndoRedo(direction: 'undo' | 'redo', force = false): Promise<v
 			showUndoConfirm.value = true;
 			break;
 		case 'external':
-			await refreshAfterUndo();
 			notify.warning(`The repository changed outside GitYak; nothing to ${direction}`);
 			break;
 		case 'missing-object':
-			await refreshAfterUndo();
 			notify.error(`Cannot ${direction} "${outcome.label}": its objects are gone`);
 			break;
 		case 'failed':
-			await refreshAfterUndo();
 			notify.error(outcome.message);
 			break;
 		case 'busy':
-			notify.info('Finish or abort the current operation first');
+			notify.info(outcome.reason === 'operation'
+				? 'Finish or abort the current operation first'
+				: 'Wait for the current action to finish');
 			break;
 		case 'empty':
 			break;
@@ -371,6 +367,14 @@ function handleUndoConfirm(): void {
 		void runUndoRedo(pendingConfirm.value.direction, true);
 	}
 }
+
+const undoConfirmMessage = computed(() => {
+	const
+		verb = pendingConfirm.value?.direction === 'redo' ? 'Redo' : 'Undo',
+		count = pendingConfirm.value?.dirtyFiles ?? 0;
+
+	return `${verb} will replace your uncommitted changes in ${count} ${count === 1 ? 'file' : 'files'}. Continue?`;
+});
 
 const undoTitle = computed(() => {
 	if (undoLabel.value) {

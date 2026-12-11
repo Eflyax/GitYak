@@ -32,7 +32,7 @@ export function isTerminalTarget(target: EventTarget | null): boolean {
 	return !!(target as Element).closest('.terminal-panel');
 }
 
-const TYPING_SELECTOR = 'input, textarea, [contenteditable=""], [contenteditable="true"], .monaco-editor, .terminal-panel';
+const TYPING_SELECTOR = 'input, textarea, [contenteditable]:not([contenteditable="false"]), .monaco-editor, .terminal-panel';
 
 // Undo/redo keys that must stay with a text field's own undo history.
 const TYPING_GUARDED_COMMANDS = ['undo', 'redo'];
