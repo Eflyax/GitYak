@@ -180,7 +180,7 @@
 			<ConfirmDialog
 				v-model:show="showDiscardConfirm"
 				title="Discard all changes"
-				message="This will run permanently discard all uncommitted changes. Are you sure?"
+				message="This will discard all uncommitted changes. Are you sure?"
 				@confirm="discardAllChanges"
 			/>
 

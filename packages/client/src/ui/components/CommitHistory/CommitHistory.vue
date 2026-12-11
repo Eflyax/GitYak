@@ -185,7 +185,7 @@
 	<ConfirmDialog
 		v-model:show="showDeleteStashConfirm"
 		title="Delete stash"
-		:message="`Delete ${deleteStashId ?? 'stash'}: ${deleteStashSubject}. This cannot be undone.`"
+		:message="`Delete ${deleteStashId ?? 'stash'}: ${deleteStashSubject}.`"
 		@confirm="handleConfirmDeleteStash"
 	/>
 

@@ -3,6 +3,7 @@ import {useProject} from './useProject';
 import {useCommits} from './useCommits';
 import {useBranches} from './useBranches';
 import {useWorkingTree} from './useWorkingTree';
+import {useUndo} from './useUndo';
 import {isRepoChangedEvent} from '@git-yak/protocol';
 import {ENetworkCommand} from '@/domain';
 
@@ -25,7 +26,8 @@ export function useRepoWatch() {
 		clearTimeout(refreshTimer);
 
 		refreshTimer = setTimeout(() => {
-			void Promise.all([loadCommits(), loadBranches(), loadStatus()]);
+			void Promise.all([loadCommits(), loadBranches(), loadStatus()])
+				.then(() => useUndo().verify());
 		}, REFRESH_DEBOUNCE_MS);
 	}
 
@@ -50,6 +52,8 @@ export function useRepoWatch() {
 			// state is gone with the old socket, so a fresh watchRepo call is needed or
 			// live refresh silently stops working after a drop.
 			onReconnect(() => {
+				// Whatever happened while the socket was down is unknown, so history can't be trusted.
+				useUndo().clear();
 				void start();
 			}),
 		];

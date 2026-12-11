@@ -128,6 +128,7 @@ import {isValidSshHost, isValidSshUser, isValidSshKeyPath} from '@/infrastructur
 import {filterProjects, openFrequency} from '@/domain/services/projectSearch';
 import {useWindowFocus} from '@/composables/useWindowFocus';
 import {useWorkingTree} from '@/composables/useWorkingTree';
+import {useUndo} from '@/composables/useUndo';
 import {useBranches} from '@/composables/useBranches';
 import {useTags} from '@/composables/useTags';
 import {useKeyboard} from '@/composables/useKeyboard';
@@ -349,6 +350,7 @@ onMounted(() => {
 			return;
 		}
 		loadStatus();
+		void useUndo().verify();
 	});
 
 	registerCommand({

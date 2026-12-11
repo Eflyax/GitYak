@@ -293,7 +293,7 @@
 		<ConfirmDialog
 			v-model:show="showDiscardHunkConfirm"
 			title="Discard hunk"
-			message="This will permanently discard this change from the working tree. Are you sure?"
+			message="This will discard this change from the working tree. Are you sure?"
 			@confirm="confirmDiscardHunk"
 		/>
 	</div>

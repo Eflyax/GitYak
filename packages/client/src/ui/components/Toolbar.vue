@@ -39,7 +39,7 @@
 					:key="action.label"
 					:test-id="`toolbar-${action.label.toLowerCase()}-btn`"
 					class="toolbar__action-btn"
-					:title="action.label"
+					:title="'title' in action ? action.title : action.label"
 					:disabled="action.disabled || action.loading"
 					:loading="action.loading"
 					secondary
@@ -84,6 +84,13 @@
 			@done="loadCommits()"
 		/>
 
+		<ConfirmDialog
+			v-model:show="showUndoConfirm"
+			:title="pendingConfirm?.direction === 'redo' ? 'Redo' : 'Undo'"
+			:message="`${pendingConfirm?.direction === 'redo' ? 'Redo' : 'Undo'} will replace your uncommitted changes in ${pendingConfirm?.dirtyFiles ?? 0} files. Continue?`"
+			@confirm="handleUndoConfirm"
+		/>
+
 		<PushRejectedDialog
 			v-model:show="showPushRejectedDialog"
 			:error-message="pushRejectedStderr"
@@ -107,6 +114,7 @@ import {useLayout} from '@/composables/useLayout';
 import {useConnectionStatus} from '@/composables/useConnectionStatus';
 import {useCommands} from '@/composables/useCommands';
 import {useTerminal} from '@/composables/useTerminal';
+import ConfirmDialog from './ConfirmDialog.vue';
 import ReferenceModal from './ReferenceModal.vue';
 import PushRejectedDialog from './PushRejectedDialog.vue';
 import ToolbarVersion from './ToolbarVersion.vue';
@@ -120,7 +128,7 @@ const
 	{selectedHashes, loadCommits} = useCommits(),
 	{stashes, stashSave, stashPop} = useStash(),
 	{loadStatus} = useWorkingTree(),
-	{record, touch} = useUndo(),
+	{record, touch, undo, redo, undoLabel, redoLabel, reason: undoReason, busy: undoBusy} = useUndo(),
 	{toggleActivityLog, toggleSettings} = useLayout(),
 	{isConnecting, isReconnecting} = useConnectionStatus(),
 	{registerCommand, unregisterCommand} = useCommands(),
@@ -133,6 +141,8 @@ const pushRejectedStderr = ref('');
 const isFetching = ref(false);
 const isPulling = ref(false);
 const isPushing = ref(false);
+const showUndoConfirm = ref(false);
+const pendingConfirm = ref<{direction: 'undo' | 'redo'; label: string; dirtyFiles: number} | null>(null);
 
 defineProps<{
 	hideActions: boolean
@@ -311,6 +321,69 @@ async function handlePop(): Promise<void> {
 	}
 }
 
+async function refreshAfterUndo(): Promise<void> {
+	await Promise.all([loadCommits(), loadBranches(), loadStatus()]);
+}
+
+async function runUndoRedo(direction: 'undo' | 'redo', force = false): Promise<void> {
+	const verb = direction === 'undo' ? 'Undone' : 'Redone';
+	const outcome = await (direction === 'undo' ? undo({force}) : redo({force}));
+
+	switch (outcome.status) {
+		case 'done':
+			await refreshAfterUndo();
+			notify.success(`${verb}: ${outcome.label}`);
+			break;
+		case 'needs-confirm':
+			pendingConfirm.value = {direction, label: outcome.label, dirtyFiles: outcome.dirtyFiles};
+			showUndoConfirm.value = true;
+			break;
+		case 'external':
+			await refreshAfterUndo();
+			notify.warning(`The repository changed outside GitYak; nothing to ${direction}`);
+			break;
+		case 'missing-object':
+			await refreshAfterUndo();
+			notify.error(`Cannot ${direction} "${outcome.label}": its objects are gone`);
+			break;
+		case 'failed':
+			await refreshAfterUndo();
+			notify.error(outcome.message);
+			break;
+		case 'busy':
+			notify.info('Finish or abort the current operation first');
+			break;
+		case 'empty':
+			break;
+	}
+}
+
+function handleUndo(): Promise<void> {
+	return runUndoRedo('undo');
+}
+
+function handleRedo(): Promise<void> {
+	return runUndoRedo('redo');
+}
+
+function handleUndoConfirm(): void {
+	if (pendingConfirm.value) {
+		void runUndoRedo(pendingConfirm.value.direction, true);
+	}
+}
+
+const undoTitle = computed(() => {
+	if (undoLabel.value) {
+		return `Undo: ${undoLabel.value}`;
+	}
+
+	return undoReason.value === 'external'
+		? 'Nothing to undo: the repository was changed outside GitYak'
+		: 'Nothing to undo';
+});
+
+const redoTitle = computed(() => (redoLabel.value ? `Redo: ${redoLabel.value}` : 'Nothing to redo'));
+
 // A button clicked with the mouse gives its focus back. Left focused, a dialog it opens returns
 // focus to it on closing, and the next Enter - one that picks a project in the command palette -
 // would click it again. Keyboard activation (detail 0) keeps the focus where the user put it.
@@ -324,7 +397,7 @@ function onButtonClick(event: MouseEvent, action?: () => unknown): void {
 
 const popDisabled = computed(() => stashes.value.length === 0);
 
-const TOOLBAR_COMMAND_IDS = ['fetch', 'pull', 'push', 'stash', 'pop', 'branch', 'terminal'];
+const TOOLBAR_COMMAND_IDS = ['fetch', 'pull', 'push', 'stash', 'pop', 'branch', 'terminal', 'undo', 'redo'];
 
 onMounted(() => {
 	registerCommand({
@@ -363,6 +436,22 @@ onMounted(() => {
 		label: 'New Branch',
 		action: () => { showBranchModal.value = true; },
 		isEnabled: () => !!currentProject.value,
+	});
+	registerCommand({
+		id: 'undo',
+		label: 'Undo',
+		shortcut: isMacHost ? '⌘Z' : 'Ctrl+Z',
+		keybinding: isMacHost ? {key: 'z', meta: true} : {key: 'z', ctrl: true},
+		isEnabled: () => !!currentProject.value && !!undoLabel.value && !undoBusy.value,
+		action: handleUndo,
+	});
+	registerCommand({
+		id: 'redo',
+		label: 'Redo',
+		shortcut: isMacHost ? '⇧⌘Z' : 'Ctrl+Shift+Z',
+		keybinding: isMacHost ? {key: 'z', meta: true, shift: true} : {key: 'z', ctrl: true, shift: true},
+		isEnabled: () => !!currentProject.value && !!redoLabel.value && !undoBusy.value,
+		action: handleRedo,
 	});
 	registerCommand({
 		id: 'terminal',
@@ -405,6 +494,18 @@ const actions = computed(() => [{
 	label: 'Pop',
 	disabled: popDisabled.value,
 	onClick: handlePop,
+}, {
+	icon: 'mdi-undo',
+	label: 'Undo',
+	title: undoTitle.value,
+	disabled: !undoLabel.value || undoBusy.value,
+	onClick: handleUndo,
+}, {
+	icon: 'mdi-redo',
+	label: 'Redo',
+	title: redoTitle.value,
+	disabled: !redoLabel.value || undoBusy.value,
+	onClick: handleRedo,
 }, ...(terminalAvailable.value ? [{
 	icon: 'mdi-console',
 	label: 'Terminal',

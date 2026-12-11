@@ -32,6 +32,20 @@ export function isTerminalTarget(target: EventTarget | null): boolean {
 	return !!(target as Element).closest('.terminal-panel');
 }
 
+const TYPING_SELECTOR = 'input, textarea, [contenteditable=""], [contenteditable="true"], .monaco-editor, .terminal-panel';
+
+// Undo/redo keys that must stay with a text field's own undo history.
+const TYPING_GUARDED_COMMANDS = ['undo', 'redo'];
+
+/** Whether a key event comes from somewhere text is edited (shape-checked, like isTerminalTarget). */
+export function isTypingTarget(target: EventTarget | null): boolean {
+	if (!target || !('closest' in target) || typeof target.closest !== 'function') {
+		return false;
+	}
+
+	return !!(target as Element).closest(TYPING_SELECTOR);
+}
+
 export const useKeyboard: () => IUseKeyboard = () => {
 	const {matchKeybinding, executeCommand, openPalette} = useCommands();
 
@@ -64,6 +78,10 @@ export const useKeyboard: () => IUseKeyboard = () => {
 		}
 
 		const cmd = matchKeybinding(event);
+
+		if (cmd && TYPING_GUARDED_COMMANDS.includes(cmd.id) && isTypingTarget(event.target)) {
+			return;
+		}
 
 		if (cmd) {
 			event.preventDefault();
