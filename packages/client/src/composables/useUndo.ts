@@ -1,5 +1,5 @@
 import {computed, effectScope, readonly, ref, shallowRef, watch} from 'vue';
-import {parseSnapshot, refUpdates, shasToVerify, snapshotsEqual} from '@/domain/services/undoSnapshot';
+import {parseSnapshot, refUpdates, shasToVerify, sameRefsAndHead} from '@/domain/services/undoSnapshot';
 import type {ISnapshot} from '@/domain/services/undoSnapshot';
 import {useGit} from './useGit';
 import {useWorkingTree} from './useWorkingTree';
@@ -274,7 +274,7 @@ export function useUndo() {
 		if (depth > 0 || transitioning.value || pending.value !== null) {
 			return;
 		}
-		if (expected.value === null || !snapshotsEqual(current, expected.value)) {
+		if (expected.value === null || !sameRefsAndHead(current, expected.value)) {
 			clear('external');
 		}
 	}
@@ -416,7 +416,7 @@ export function useUndo() {
 				return {status: 'failed', label, message: errorMessage(error)};
 			}
 
-			if (expected.value === null || !snapshotsEqual(current, expected.value)) {
+			if (expected.value === null || !sameRefsAndHead(current, expected.value)) {
 				clear('external');
 				return {status: 'external'};
 			}

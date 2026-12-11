@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import {parseSnapshot, snapshotsEqual, refUpdates, shasToVerify, type ISnapshot} from './undoSnapshot';
+import {parseSnapshot, sameRefsAndHead, refUpdates, shasToVerify, type ISnapshot} from './undoSnapshot';
 
 function snap(refs: Record<string, string>, extra: Partial<ISnapshot> = {}): ISnapshot {
 	return {
@@ -40,19 +40,30 @@ describe('parseSnapshot', () => {
 	});
 });
 
-describe('snapshotsEqual', () => {
+describe('sameRefsAndHead', () => {
 	it('is true for identical snapshots', () => {
-		expect(snapshotsEqual(snap({'refs/heads/main': 'abc'}), snap({'refs/heads/main': 'abc'}))).toBe(true);
+		expect(sameRefsAndHead(snap({'refs/heads/main': 'abc'}), snap({'refs/heads/main': 'abc'}))).toBe(true);
 	});
 
 	it('detects a stash-only difference', () => {
-		expect(snapshotsEqual(snap({'refs/stash': '1'}), snap({'refs/stash': '2'}))).toBe(false);
+		expect(sameRefsAndHead(snap({'refs/stash': '1'}), snap({'refs/stash': '2'}))).toBe(false);
 	});
 
-	it('detects head and index differences', () => {
-		expect(snapshotsEqual(snap({}), snap({}, {head: {branch: null, sha: 'abc'}}))).toBe(false);
-		expect(snapshotsEqual(snap({}), snap({}, {index: 'tree2'}))).toBe(false);
-		expect(snapshotsEqual(snap({}), snap({}, {index: null}))).toBe(false);
+	it('detects added, removed and moved refs', () => {
+		expect(sameRefsAndHead(snap({}), snap({'refs/tags/v1': 'a'}))).toBe(false);
+		expect(sameRefsAndHead(snap({'refs/tags/v1': 'a'}), snap({}))).toBe(false);
+		expect(sameRefsAndHead(snap({'refs/heads/x': 'a'}), snap({'refs/heads/x': 'b'}))).toBe(false);
+	});
+
+	it('detects a different branch or HEAD sha', () => {
+		expect(sameRefsAndHead(snap({}), snap({}, {head: {branch: null, sha: 'abc'}}))).toBe(false);
+		expect(sameRefsAndHead(snap({}), snap({}, {head: {branch: 'main', sha: 'def'}}))).toBe(false);
+	});
+
+	// Staging is not undoable and must not count as an outside change.
+	it('ignores the index', () => {
+		expect(sameRefsAndHead(snap({}), snap({}, {index: 'tree2'}))).toBe(true);
+		expect(sameRefsAndHead(snap({}), snap({}, {index: null}))).toBe(true);
 	});
 });
 

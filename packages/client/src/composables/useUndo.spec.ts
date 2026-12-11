@@ -389,6 +389,23 @@ describe('useUndo.verify', () => {
 		expect(reason.value).toBe('external');
 	});
 
+	// R10: stage/unstage is not undoable and only changes the index tree.
+	it('ignores a change that only touches the index', async () => {
+		await useUndo().record('commit "x"', 'soft', commit(SHA_B, TREE_2));
+
+		repo.index = '3'.repeat(40);
+		await useUndo().verify();
+
+		expect(useUndo().undoLabel.value).toBe('commit "x"');
+		expect(useUndo().reason.value).toBeNull();
+
+		const outcome = await useUndo().undo();
+
+		expect(outcome).toEqual({status: 'done', label: 'commit "x"'});
+		expect(commands('reset')).toEqual([['reset', '--soft', SHA_A]]);
+		expect(repo.index).toBe(TREE_1);
+	});
+
 	it('touch() after a tag change keeps the stack and moves expected', async () => {
 		const {touch, verify, undoLabel, reason} = useUndo();
 		await recordDeleteBranch();

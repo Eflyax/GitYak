@@ -40,8 +40,10 @@ export function parseSnapshot(input: {
 	return {head: {branch, sha: input.headSha}, refs, index: input.indexTree};
 }
 
-export function snapshotsEqual(a: ISnapshot, b: ISnapshot): boolean {
-	if (a.head.branch !== b.head.branch || a.head.sha !== b.head.sha || a.index !== b.index) {
+// The external-change check. The index is left out on purpose: stage/unstage is not undoable and
+// must not wipe the stack; the index is only a transition target (read-tree).
+export function sameRefsAndHead(a: ISnapshot, b: ISnapshot): boolean {
+	if (a.head.branch !== b.head.branch || a.head.sha !== b.head.sha) {
 		return false;
 	}
 	if (a.refs.size !== b.refs.size) {
