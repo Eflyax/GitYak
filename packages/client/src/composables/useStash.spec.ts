@@ -173,6 +173,42 @@ describe('useStash undo recording', () => {
 		expect(stashSave).toHaveBeenCalledWith('msg');
 	});
 
+	it('a save that stashes nothing leaves no entry and still succeeds', async () => {
+		await expect(useStash().stashSave('msg')).resolves.toBeUndefined();
+
+		// record drops the entry when the action throws; stashSave swallows that sentinel.
+		await expect(record.mock.results[0]!.value).rejects.toThrow();
+		expect(touch).not.toHaveBeenCalled();
+	});
+
+	it('a save whose new stash cannot be read back succeeds unrecorded and accepts the new refs/stash', async () => {
+		let reads = 0;
+		callGit.mockImplementation(async (...args) => {
+			if (args[0] === 'for-each-ref' && ++reads === 2) {
+				throw new Error('fatal: unable to read');
+			}
+			return '';
+		});
+
+		await expect(useStash().stashSave('msg')).resolves.toBeUndefined();
+
+		expect(stashSave).toHaveBeenCalledWith('msg');
+		await expect(record.mock.results[0]!.value).rejects.toThrow();
+		expect(touch).toHaveBeenCalledOnce();
+	});
+
+	it('a save that created a stash records it', async () => {
+		let top = '';
+		callGit.mockImplementation(async (...args) => args[0] === 'for-each-ref' ? top : '');
+		stashSave.mockImplementationOnce(async () => {
+			top = HASH;
+		});
+
+		await useStash().stashSave('msg');
+
+		await expect(record.mock.results[0]!.value).resolves.toBeUndefined();
+	});
+
 	it('records an unnamed stashSave', async () => {
 		await useStash().stashSave();
 

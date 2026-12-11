@@ -8,6 +8,7 @@ import {useSafeDirectory} from './useSafeDirectory';
 import {ENetworkCommand, EFileArea, EGitErrorCode} from '@/domain';
 import {parseGitError, isNotARepository, parseDubiousOwnershipPath} from '@/domain';
 import {getGitTaskLabel} from '@/domain/services/gitTaskLabel';
+import {literal} from '@/domain/services/pathspec';
 import type {IFileStatus} from '@/domain';
 
 export interface IRemoteConfig {
@@ -248,13 +249,13 @@ export function useGit() {
 	}
 
 	async function discardFile(filePath: string): Promise<void> {
-		await callGit('restore', '--', filePath);
+		await callGit('restore', '--', literal(filePath));
 	}
 
 	// An untracked file is unknown to `git restore`, so it has to be removed from the working
 	// tree instead. `clean` only ever touches untracked paths, so it cannot delete tracked data.
 	async function deleteUntrackedFile(filePath: string): Promise<void> {
-		await callGit('clean', '-f', '--', filePath);
+		await callGit('clean', '-f', '--', literal(filePath));
 	}
 
 	async function discardAllChanges(): Promise<void> {

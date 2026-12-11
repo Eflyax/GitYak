@@ -109,7 +109,7 @@ describe('stashPopTransition', () => {
 
 	function respond(args: Array<string>): string | undefined {
 		if (args[0] === 'ls-tree') {
-			return 'dir/new.txt\nother.txt\n';
+			return 'dir/new.txt\0other.txt\0';
 		}
 		return stashList(`stash@{0}|${STASH}`)(args);
 	}
@@ -123,8 +123,8 @@ describe('stashPopTransition', () => {
 			['status', '--porcelain'],
 			['reset', '--hard', HEAD],
 			['read-tree', TREE],
-			['ls-tree', '-r', '--name-only', `${STASH}^3`],
-			['clean', '-f', '--', 'dir/new.txt', 'other.txt'],
+			['ls-tree', '-r', '--name-only', '-z', `${STASH}^3`],
+			['clean', '-f', '--', ':(literal)dir/new.txt', ':(literal)other.txt'],
 			['stash', 'store', '-m', 'On main: wip', STASH],
 		]);
 	});
@@ -175,7 +175,7 @@ describe('stashApplyTransition', () => {
 	const stash = {hash: STASH, message: 'wip', hasUntracked: true};
 
 	it('undo is a pop undo without the store', async () => {
-		const {ctx, calls} = fakeCtx(args => args[0] === 'ls-tree' ? 'new.txt\n' : undefined);
+		const {ctx, calls} = fakeCtx(args => args[0] === 'ls-tree' ? 'new.txt\0' : undefined);
 
 		await stashApplyTransition(stash, before).undo(ctx);
 
@@ -183,8 +183,8 @@ describe('stashApplyTransition', () => {
 			['status', '--porcelain'],
 			['reset', '--hard', HEAD],
 			['read-tree', TREE],
-			['ls-tree', '-r', '--name-only', `${STASH}^3`],
-			['clean', '-f', '--', 'new.txt'],
+			['ls-tree', '-r', '--name-only', '-z', `${STASH}^3`],
+			['clean', '-f', '--', ':(literal)new.txt'],
 		]);
 	});
 
@@ -259,102 +259,173 @@ describe('stashSaveTransition', () => {
 });
 
 describe('discardFileTransition', () => {
-	it('undo writes the saved blob back and returns the index to before', async () => {
-		const {ctx, calls} = fakeCtx();
+	const
+		ENTRY = `100755 ${TREE} 0\tsrc/a.ts\0`,
+		tracked = {blob: BLOB, mode: '100755', indexEntry: ENTRY},
+		untracked = {blob: BLOB, mode: '100644', indexEntry: ''};
 
-		await discardFileTransition('src/a.ts', BLOB, '100755', false, before).undo(ctx);
+	// The state a discard leaves: the index entry as recorded, nothing else differing.
+	function afterDiscard(entry = ENTRY): TResponder {
+		return args => args[0] === 'ls-files' && args[1] === '-s' ? entry : undefined;
+	}
+
+	it('undo writes the saved blob back and restores only this path\'s index entry', async () => {
+		const {ctx, calls} = fakeCtx(afterDiscard());
+
+		await discardFileTransition('src/a.ts', tracked, false).undo(ctx);
 
 		expect(calls).toEqual([
-			['diff', '--name-only', '--', 'src/a.ts'],
+			['ls-files', '-s', '-z', '--', ':(literal)src/a.ts'],
+			['diff', '--name-only', '-z', '--', ':(literal)src/a.ts'],
 			['update-index', '--add', '--cacheinfo', `100755,${BLOB},src/a.ts`],
 			['checkout-index', '-f', '--', 'src/a.ts'],
-			['read-tree', TREE],
+			['update-index', '--add', '--cacheinfo', `100755,${TREE},src/a.ts`],
 		]);
+		expect(calls.some(([command]) => command === 'read-tree')).toBe(false);
 	});
 
-	it('undo asks first when the file was changed after the discard', async () => {
-		const {ctx, calls} = fakeCtx(args => args[0] === 'diff' ? 'src/a.ts\n' : undefined);
+	it('undo asks first when the file was edited after the discard', async () => {
+		const {ctx, calls} = fakeCtx(args => args[0] === 'diff' ? 'src/a.ts\0' : afterDiscard()(args));
 
-		const error = await discardFileTransition('src/a.ts', BLOB, '100644', false, before).undo(ctx).catch((e: unknown) => e);
+		const error = await discardFileTransition('src/a.ts', tracked, false).undo(ctx).catch((e: unknown) => e);
 
 		expect(error).toBeInstanceOf(NeedsConfirm);
-		expect(calls).toEqual([['diff', '--name-only', '--', 'src/a.ts']]);
+		expect(calls.some(([command]) => command === 'update-index')).toBe(false);
+	});
+
+	it('undo asks first when an edit after the discard was staged', async () => {
+		const {ctx, calls} = fakeCtx(afterDiscard(`100755 ${BLOB_2} 0\tsrc/a.ts\0`));
+
+		await expect(discardFileTransition('src/a.ts', tracked, false).undo(ctx)).rejects.toBeInstanceOf(NeedsConfirm);
+		expect(calls).toEqual([['ls-files', '-s', '-z', '--', ':(literal)src/a.ts']]);
+	});
+
+	it('undo with force skips the checks', async () => {
+		const {ctx, calls} = fakeCtx(() => 'changed\0', true);
+
+		await discardFileTransition('src/a.ts', tracked, false).undo(ctx);
+
+		expect(calls[0]![0]).toBe('update-index');
 	});
 
 	it('redo backs the file up again and restores it from the index', async () => {
-		const {ctx, calls} = fakeCtx(args => args[0] === 'hash-object' ? BLOB_2 + '\n' : undefined);
-		const transition = discardFileTransition('src/a.ts', BLOB, '100644', false, before);
+		const {ctx, calls} = fakeCtx(args => {
+			if (args[0] === 'hash-object') {
+				return BLOB_2 + '\n';
+			}
+			return afterDiscard()(args);
+		});
+		const transition = discardFileTransition('src/a.ts', tracked, false);
 
 		await transition.redo(ctx);
 
 		expect(calls).toEqual([
+			['ls-files', '--deleted', '-z', '--', ':(literal)src/a.ts'],
+			['ls-files', '-s', '-z', '--', ':(literal)src/a.ts'],
 			['hash-object', '-w', '--', 'src/a.ts'],
-			['restore', '--', 'src/a.ts'],
+			['restore', '--', ':(literal)src/a.ts'],
 		]);
 
 		calls.length = 0;
 		await transition.undo(ctx);
 
-		expect(calls[1]).toEqual(['update-index', '--add', '--cacheinfo', `100644,${BLOB_2},src/a.ts`]);
+		expect(calls).toContainEqual(['update-index', '--add', '--cacheinfo', `100755,${BLOB_2},src/a.ts`]);
 	});
 
-	it('an untracked file comes back (directories included) and leaves the index', async () => {
+	it('an untracked file comes back (directories included) and leaves the index again', async () => {
 		const {ctx, calls} = fakeCtx();
 
-		await discardFileTransition('dir/new.txt', BLOB, '100644', true, before).undo(ctx);
+		await discardFileTransition('dir/new.txt', untracked, true).undo(ctx);
 
 		expect(calls).toEqual([
-			['ls-files', '--others', '--', 'dir/new.txt'],
+			['ls-files', '--cached', '--others', '-z', '--', ':(literal)dir/new.txt'],
 			['update-index', '--add', '--cacheinfo', `100644,${BLOB},dir/new.txt`],
 			['checkout-index', '-f', '--', 'dir/new.txt'],
-			['read-tree', TREE],
+			['update-index', '--force-remove', '--', 'dir/new.txt'],
 		]);
 	});
 
-	it('an untracked file without an index snapshot is dropped from the index directly', async () => {
-		const {ctx, calls} = fakeCtx();
+	it('undo asks first when an untracked path was recreated, staged or not', async () => {
+		const {ctx} = fakeCtx(args => args[0] === 'ls-files' ? 'new.txt\0' : undefined);
 
-		await discardFileTransition('new.txt', BLOB, '100644', true, beforeNoIndex).undo(ctx);
-
-		expect(calls.at(-1)).toEqual(['update-index', '--force-remove', '--', 'new.txt']);
-		expect(calls.some(([command]) => command === 'read-tree')).toBe(false);
-	});
-
-	it('undo asks first when an untracked path was recreated', async () => {
-		const {ctx} = fakeCtx(args => args[0] === 'ls-files' ? 'new.txt\n' : undefined);
-
-		await expect(discardFileTransition('new.txt', BLOB, '100644', true, before).undo(ctx))
+		await expect(discardFileTransition('new.txt', untracked, true).undo(ctx))
 			.rejects.toBeInstanceOf(NeedsConfirm);
 	});
 
-	it('redo of an untracked file cleans it and never calls restore', async () => {
-		const {ctx, calls} = fakeCtx(args => args[0] === 'hash-object' ? BLOB + '\n' : undefined);
+	it('redo of an untracked file backs it up, cleans it and never calls restore', async () => {
+		const {ctx, calls} = fakeCtx(args => {
+			if (args[0] === 'ls-files') {
+				return 'new.txt\0';
+			}
+			return args[0] === 'hash-object' ? BLOB + '\n' : undefined;
+		});
 
-		await discardFileTransition('new.txt', BLOB, '100644', true, before).redo(ctx);
+		await discardFileTransition('new.txt', untracked, true).redo(ctx);
 
 		expect(calls).toEqual([
+			['ls-files', '--others', '-z', '--', ':(literal)new.txt'],
 			['hash-object', '-w', '--', 'new.txt'],
-			['clean', '-f', '--', 'new.txt'],
+			['clean', '-f', '--', ':(literal)new.txt'],
 		]);
 	});
 
 	it('a file that was deleted in the working tree is deleted again on undo', async () => {
-		const {ctx, calls} = fakeCtx();
-		const transition = discardFileTransition('gone.txt', null, '100644', false, before);
+		const
+			entry = `100644 ${TREE} 0\tgone.txt\0`,
+			{ctx, calls} = fakeCtx(afterDiscard(entry));
 
-		await transition.undo(ctx);
+		await discardFileTransition('gone.txt', {blob: null, mode: '100644', indexEntry: entry}, false).undo(ctx);
 
 		expect(calls).toEqual([
-			['diff', '--name-only', '--', 'gone.txt'],
+			['ls-files', '-s', '-z', '--', ':(literal)gone.txt'],
+			['diff', '--name-only', '-z', '--', ':(literal)gone.txt'],
 			['update-index', '--force-remove', '--', 'gone.txt'],
-			['clean', '-f', '--', 'gone.txt'],
-			['read-tree', TREE],
+			['clean', '-f', '--', ':(literal)gone.txt'],
+			['update-index', '--add', '--cacheinfo', `100644,${TREE},gone.txt`],
 		]);
+	});
 
-		calls.length = 0;
+	it('redo backs up a file recreated where a missing one was, instead of overwriting it', async () => {
+		const
+			entry = `100644 ${TREE} 0\tgone.txt\0`,
+			{ctx, calls} = fakeCtx(args => {
+				if (args[0] === 'hash-object') {
+					return BLOB_2 + '\n';
+				}
+				// --deleted lists nothing: the file exists again.
+				return args[1] === '-s' ? entry : undefined;
+			}),
+			transition = discardFileTransition('gone.txt', {blob: null, mode: '100644', indexEntry: entry}, false);
+
 		await transition.redo(ctx);
 
-		expect(calls).toEqual([['restore', '--', 'gone.txt']]);
+		expect(calls).toContainEqual(['hash-object', '-w', '--', 'gone.txt']);
+		expect(calls.at(-1)).toEqual(['restore', '--', ':(literal)gone.txt']);
+
+		calls.length = 0;
+		await transition.undo(ctx);
+
+		expect(calls).toContainEqual(['update-index', '--add', '--cacheinfo', `100644,${BLOB_2},gone.txt`]);
+	});
+
+	it.each([
+		['non-ASCII', 'příliš žluť.txt'],
+		['a leading space', ' lead.txt'],
+		['glob characters', 'test[1].txt'],
+	])('passes a name with %s verbatim, as a literal pathspec where git takes one', async (_, name) => {
+		const
+			entry = `100644 ${TREE} 0\t${name}\0`,
+			{ctx, calls} = fakeCtx(afterDiscard(entry));
+
+		await discardFileTransition(name, {blob: BLOB, mode: '100644', indexEntry: entry}, false).undo(ctx);
+
+		expect(calls).toEqual([
+			['ls-files', '-s', '-z', '--', `:(literal)${name}`],
+			['diff', '--name-only', '-z', '--', `:(literal)${name}`],
+			['update-index', '--add', '--cacheinfo', `100644,${BLOB},${name}`],
+			['checkout-index', '-f', '--', name],
+			['update-index', '--add', '--cacheinfo', `100644,${TREE},${name}`],
+		]);
 	});
 });
 
@@ -425,37 +496,39 @@ describe('backupWorkingTree', () => {
 });
 
 describe('backupFile', () => {
-	it('takes a tracked file\'s mode from the index', async () => {
+	it('records a tracked file\'s index entry and takes its mode from it', async () => {
+		const entry = `100755 ${TREE} 0\tbin/run\0`;
 		const {ctx, calls} = fakeCtx(args => {
 			if (args[0] === 'ls-files') {
-				return `100755 ${TREE} 0\tbin/run\n`;
+				return entry;
 			}
 			return args[0] === 'hash-object' ? BLOB + '\n' : undefined;
 		});
 
-		expect(await backupFile(ctx.callGit, 'bin/run', 'tracked')).toEqual({blob: BLOB, mode: '100755'});
+		expect(await backupFile(ctx.callGit, 'bin/run', 'tracked')).toEqual({blob: BLOB, mode: '100755', indexEntry: entry});
 		expect(calls).toEqual([
-			['ls-files', '-s', '--', 'bin/run'],
+			['ls-files', '-s', '-z', '--', ':(literal)bin/run'],
 			['hash-object', '-w', '--', 'bin/run'],
 		]);
 	});
 
-	it('gives an untracked file the regular mode without asking the index', async () => {
+	it('gives an untracked file the regular mode and no index entry', async () => {
 		const {ctx, calls} = fakeCtx(args => args[0] === 'hash-object' ? BLOB + '\n' : undefined);
 
-		expect(await backupFile(ctx.callGit, 'new.txt', 'untracked')).toEqual({blob: BLOB, mode: '100644'});
+		expect(await backupFile(ctx.callGit, 'new.txt', 'untracked')).toEqual({blob: BLOB, mode: '100644', indexEntry: ''});
 		expect(calls).toEqual([['hash-object', '-w', '--', 'new.txt']]);
 	});
 
-	it('has no blob for a file missing from the working tree', async () => {
-		const {ctx, calls} = fakeCtx();
+	it('has no blob for a file missing from the working tree, but keeps its index entry', async () => {
+		const entry = `100644 ${TREE} 0\tgone.txt\0`;
+		const {ctx, calls} = fakeCtx(() => entry);
 
-		expect(await backupFile(ctx.callGit, 'gone.txt', 'missing')).toEqual({blob: null, mode: '100644'});
-		expect(calls).toEqual([]);
+		expect(await backupFile(ctx.callGit, 'gone.txt', 'missing')).toEqual({blob: null, mode: '100644', indexEntry: entry});
+		expect(calls).toEqual([['ls-files', '-s', '-z', '--', ':(literal)gone.txt']]);
 	});
 
 	it('refuses a symlink or submodule, whose content hash-object cannot read', async () => {
-		const {ctx} = fakeCtx(args => args[0] === 'ls-files' ? `120000 ${TREE} 0\tlink\n` : undefined);
+		const {ctx} = fakeCtx(args => args[0] === 'ls-files' ? `120000 ${TREE} 0\tlink\0` : undefined);
 
 		await expect(backupFile(ctx.callGit, 'link', 'tracked')).rejects.toThrow();
 	});
@@ -480,8 +553,10 @@ describe('discardAllTransition', () => {
 				'--cacheinfo', `100644,${BLOB_2},b.txt`,
 			],
 			['checkout-index', '-f', '--', 'dir/new.txt', 'b.txt'],
-			['read-tree', TREE],
+			['update-index', '--force-remove', '--', 'dir/new.txt', 'b.txt'],
 		]);
+		// The index comes from the backup (stash apply --index), never from before.index.
+		expect(calls.some(([command]) => command === 'read-tree')).toBe(false);
 	});
 
 	it('undo skips stash apply when only untracked files were discarded', async () => {
@@ -520,8 +595,9 @@ describe('discardAllTransition', () => {
 		calls.length = 0;
 		await transition.undo(ctx);
 
+		// Staging made between undo and redo is in the redo's backup and comes back with it.
 		expect(calls).toContainEqual(['stash', 'apply', '--index', STASH_2]);
-		expect(calls.some(([command]) => command === 'update-index')).toBe(false);
+		expect(calls.some(([command]) => command === 'update-index' || command === 'read-tree')).toBe(false);
 	});
 });
 
@@ -538,7 +614,7 @@ describe('hardResetTransition', () => {
 			['stash', 'apply', '--index', WIP],
 			['update-index', '--add', '--cacheinfo', `100644,${BLOB},u.txt`],
 			['checkout-index', '-f', '--', 'u.txt'],
-			['read-tree', TREE],
+			['update-index', '--force-remove', '--', 'u.txt'],
 		]);
 	});
 
@@ -552,5 +628,37 @@ describe('hardResetTransition', () => {
 			['ls-files', '--others', '--exclude-standard', '-z'],
 			['reset', '--hard', TARGET],
 		]);
+	});
+});
+
+describe('odd file names', () => {
+	const NAMES = ['příliš žluť.txt', ' lead.txt', 'test[1].txt'];
+
+	it('stash pop undo reads the untracked names NUL-separated and cleans each one literally', async () => {
+		const {ctx, calls} = fakeCtx(args => args[0] === 'ls-tree' ? NAMES.join('\0') + '\0' : undefined);
+
+		await stashPopTransition({hash: STASH, message: 'wip', hasUntracked: true}, before).undo(ctx);
+
+		expect(calls).toContainEqual(['clean', '-f', '--', ...NAMES.map(name => `:(literal)${name}`)]);
+	});
+
+	it('the working-tree backup keeps the names verbatim and hashes them as plain paths', async () => {
+		const {ctx, calls} = fakeCtx(args => {
+			if (args[0] === 'ls-files') {
+				return NAMES.join('\0') + '\0';
+			}
+			return args[0] === 'hash-object' ? NAMES.map(() => BLOB).join('\n') + '\n' : undefined;
+		});
+
+		const backup = await backupWorkingTree(ctx.callGit);
+
+		expect(backup.untracked.map(file => file.path)).toEqual(NAMES);
+		expect(calls).toContainEqual(['hash-object', '-w', '--', ...NAMES]);
+
+		calls.length = 0;
+		await discardAllTransition(before, null, backup.untracked).undo(ctx);
+
+		expect(calls).toContainEqual(['checkout-index', '-f', '--', ...NAMES]);
+		expect(calls).toContainEqual(['update-index', '--force-remove', '--', ...NAMES]);
 	});
 });

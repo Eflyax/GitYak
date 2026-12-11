@@ -1,4 +1,5 @@
 import type {ISnapshot} from '@/domain/services/undoSnapshot';
+import {literal} from '@/domain/services/pathspec';
 import {NeedsConfirm} from './useUndo';
 import type {ICustomTransition, ITransitionContext} from './useUndo';
 
@@ -36,6 +37,8 @@ export interface IFileBackup {
 	/** null: the file is missing from the working tree, so there is no content to keep. */
 	blob: string | null;
 	mode: string;
+	/** The path's raw `ls-files -s -z` output: '' when it has no index entry (untracked). */
+	indexEntry: string;
 }
 
 export type TFileKind = 'tracked' | 'untracked' | 'missing';
@@ -54,9 +57,16 @@ function chunks<T>(items: ReadonlyArray<T>): Array<Array<T>> {
 	return result;
 }
 
+// Only for output that holds no paths (hashes, ids, a line count): it trims.
 function lines(output: string): Array<string> {
 	return output.split('\n').map(line => line.trim()).filter(line => line !== '');
 }
+
+// `-z` output: paths arrive verbatim, without C-quoting, and keep leading or trailing spaces.
+function nulSeparated(output: string): Array<string> {
+	return output.split('\0').filter(path => path !== '');
+}
+
 
 async function hashObjects(g: TCallGit, paths: ReadonlyArray<string>): Promise<Array<string>> {
 	const blobs: Array<string> = [];
@@ -95,21 +105,44 @@ export async function topStash(g: TCallGit): Promise<string> {
  * hash-object would read the link target's content or fail on the directory.
  */
 export async function backupFile(g: TCallGit, path: string, kind: TFileKind): Promise<IFileBackup> {
-	if (kind === 'missing') {
-		return {blob: null, mode: REGULAR_FILE_MODE};
+	if (kind === 'untracked') {
+		const [blob] = await hashObjects(g, [path]);
+		return {blob: blob!, mode: REGULAR_FILE_MODE, indexEntry: ''};
 	}
 
-	let mode = REGULAR_FILE_MODE;
-	if (kind === 'tracked') {
-		mode = (await g('ls-files', '-s', '--', path)).trim().split(/\s/)[0] || REGULAR_FILE_MODE;
-		if (mode === '120000' || mode === '160000') {
-			throw new Error(`Cannot back up ${path}: not a regular file`);
-		}
+	const
+		indexEntry = await g('ls-files', '-s', '-z', '--', literal(path)),
+		mode = parseIndexEntry(indexEntry)?.mode ?? REGULAR_FILE_MODE;
+
+	if (mode === '120000' || mode === '160000') {
+		throw new Error(`Cannot back up ${path}: not a regular file`);
+	}
+	if (kind === 'missing') {
+		return {blob: null, mode, indexEntry};
 	}
 
 	const [blob] = await hashObjects(g, [path]);
 
-	return {blob: blob!, mode};
+	return {blob: blob!, mode, indexEntry};
+}
+
+// `<mode> <sha> <stage>\t<path>\0`; the first entry is enough (an unmerged path cannot be discarded).
+function parseIndexEntry(entry: string): {mode: string; sha: string} | null {
+	const [mode, sha] = (nulSeparated(entry)[0] ?? '').split('\t')[0]!.split(' ');
+
+	return mode && sha ? {mode, sha} : null;
+}
+
+// Puts one path's index entry back as the backup recorded it; the rest of the index is not touched.
+async function restoreIndexEntry(g: TCallGit, path: string, indexEntry: string): Promise<void> {
+	const entry = parseIndexEntry(indexEntry);
+
+	if (entry) {
+		await g('update-index', '--add', '--cacheinfo', `${entry.mode},${entry.sha},${path}`);
+	}
+	else {
+		await g('update-index', '--force-remove', '--', path);
+	}
 }
 
 /**
@@ -120,9 +153,8 @@ export async function backupFile(g: TCallGit, path: string, kind: TFileKind): Pr
 export async function backupWorkingTree(g: TCallGit): Promise<IWorkingTreeBackup> {
 	const stashSha = (await g('stash', 'create')).trim() || null;
 
-	const paths = (await g('ls-files', '--others', '--exclude-standard', '-z'))
-		.split('\0')
-		.filter(path => path !== '' && !path.endsWith('/'));
+	const paths = nulSeparated(await g('ls-files', '--others', '--exclude-standard', '-z'))
+		.filter(path => !path.endsWith('/'));
 
 	const blobs = paths.length > 0 ? await hashObjects(g, paths) : [];
 
@@ -156,18 +188,18 @@ async function writeBlobs(g: TCallGit, files: ReadonlyArray<{path: string; blob:
 }
 
 // Untracked files were put into the index only to be checked out; take them out again.
-async function leaveIndex(g: TCallGit, before: ISnapshot, untrackedPaths: ReadonlyArray<string>): Promise<void> {
-	if (before.index !== null) {
-		await g('read-tree', before.index);
-		return;
-	}
-
-	for (const chunk of chunks(untrackedPaths)) {
+async function forceRemove(g: TCallGit, paths: ReadonlyArray<string>): Promise<void> {
+	for (const chunk of chunks(paths)) {
 		await g('update-index', '--force-remove', '--', ...chunk);
 	}
 }
 
-/** Shared by discard all and hard reset: back to `before` with every saved change on top. */
+/**
+ * Shared by discard all and hard reset: back to `before` with the backup on top. The index comes
+ * from the backup, not from `before.index`: after a redo the backup is newer than `before`, and
+ * staging done in between lives only there. `stash apply --index` restores it; without a stash
+ * commit the index equalled HEAD, which `reset --hard` already restored.
+ */
 async function restoreWorkingTree(ctx: ITransitionContext, before: ISnapshot, backup: IWorkingTreeBackup): Promise<void> {
 	const g = ctx.callGit;
 
@@ -178,7 +210,7 @@ async function restoreWorkingTree(ctx: ITransitionContext, before: ISnapshot, ba
 		await g('stash', 'apply', '--index', backup.stashSha);
 	}
 	await writeBlobs(g, backup.untracked.map(file => ({...file, mode: REGULAR_FILE_MODE})));
-	await leaveIndex(g, before, backup.untracked.map(file => file.path));
+	await forceRemove(g, backup.untracked.map(file => file.path));
 }
 
 // Undo of pop/apply: back to HEAD and the index of `before`, minus the untracked files the
@@ -191,9 +223,9 @@ async function unapplyStash(ctx: ITransitionContext, stash: IStashEntry, before:
 	await readTree(g, before);
 
 	if (stash.hasUntracked) {
-		const paths = lines(await g('ls-tree', '-r', '--name-only', `${stash.hash}^3`));
+		const paths = nulSeparated(await g('ls-tree', '-r', '--name-only', '-z', `${stash.hash}^3`));
 		for (const chunk of chunks(paths)) {
-			await g('clean', '-f', '--', ...chunk);
+			await g('clean', '-f', '--', ...chunk.map(literal));
 		}
 	}
 }
@@ -261,55 +293,69 @@ export function stashSaveTransition(message: string | undefined, hashAfter: () =
 }
 
 /**
- * `blob` null: the file was missing from the working tree and the discard brought it back, so
- * undo deletes it again. Undo asks first when the file changed after the discard; redo backs the
- * file up again first, so the next undo brings back what redo discarded.
+ * Undo touches only this path (R13): the saved content goes back into the working tree and the
+ * path's index entry back to what the backup recorded - other staging stays as it is. It asks
+ * first when the path changed after the discard, staged or not. `backup.blob` null: there was no
+ * file; for a tracked path the discard brought it back from the index, so undo deletes it again.
+ * Redo backs the path up again, so the next undo brings back what redo discarded.
  */
-export function discardFileTransition(
-	path: string,
-	blob: string | null,
-	mode: string,
-	wasUntracked: boolean,
-	before: ISnapshot,
-): ICustomTransition {
-	let saved = blob;
+export function discardFileTransition(path: string, backup: IFileBackup, wasUntracked: boolean): ICustomTransition {
+	let saved = backup;
+
+	// What the discard left: an untracked path is gone from both the index and the working tree;
+	// a tracked one has the recorded index entry and a working tree that matches it.
+	async function changedSinceDiscard(g: TCallGit): Promise<boolean> {
+		if (wasUntracked) {
+			return await g('ls-files', '--cached', '--others', '-z', '--', literal(path)) !== '';
+		}
+		if (await g('ls-files', '-s', '-z', '--', literal(path)) !== saved.indexEntry) {
+			return true;
+		}
+		return await g('diff', '--name-only', '-z', '--', literal(path)) !== '';
+	}
+
+	async function kindNow(g: TCallGit): Promise<TFileKind> {
+		if (wasUntracked) {
+			return await g('ls-files', '--others', '-z', '--', literal(path)) !== '' ? 'untracked' : 'missing';
+		}
+		return await g('ls-files', '--deleted', '-z', '--', literal(path)) !== '' ? 'missing' : 'tracked';
+	}
 
 	return {
 		async undo(ctx) {
 			const g = ctx.callGit;
 
-			if (!ctx.force) {
-				// After the discard an untracked path is gone and a tracked one matches the index.
-				const changed = wasUntracked
-					? await g('ls-files', '--others', '--', path)
-					: await g('diff', '--name-only', '--', path);
-				if (changed.trim() !== '') {
-					throw new NeedsConfirm(1);
-				}
-			}
-
-			if (saved === null) {
-				await g('update-index', '--force-remove', '--', path);
-				await g('clean', '-f', '--', path);
-				await readTree(g, before);
+			if (wasUntracked && saved.blob === null) {
+				// There was nothing to delete; nothing to bring back.
 				return;
 			}
-
-			await writeBlobs(g, [{path, blob: saved, mode}]);
-			await leaveIndex(g, before, wasUntracked ? [path] : []);
-		},
-		async redo(ctx) {
-			const g = ctx.callGit;
-
-			if (saved !== null) {
-				// The mode stays the one checked when the file was first backed up.
-				[saved] = await hashObjects(g, [path]) as [string];
+			if (!ctx.force && await changedSinceDiscard(g)) {
+				throw new NeedsConfirm(1);
 			}
-			if (wasUntracked) {
-				await g('clean', '-f', '--', path);
+
+			if (saved.blob === null) {
+				await g('update-index', '--force-remove', '--', path);
+				await g('clean', '-f', '--', literal(path));
 			}
 			else {
-				await g('restore', '--', path);
+				await writeBlobs(g, [{path, blob: saved.blob, mode: saved.mode}]);
+			}
+			await restoreIndexEntry(g, path, saved.indexEntry);
+		},
+		async redo(ctx) {
+			const
+				g = ctx.callGit,
+				kind = await kindNow(g);
+
+			saved = kind === 'missing' && wasUntracked
+				? {blob: null, mode: REGULAR_FILE_MODE, indexEntry: ''}
+				: await backupFile(g, path, kind);
+
+			if (wasUntracked) {
+				await g('clean', '-f', '--', literal(path));
+			}
+			else {
+				await g('restore', '--', literal(path));
 			}
 		},
 	};

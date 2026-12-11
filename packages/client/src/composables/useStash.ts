@@ -13,6 +13,9 @@ import type {IStashEntry} from './undoTransitions';
 
 const stashes = ref<IStash[]>([]);
 
+/** Thrown out of a `record` action that succeeded but must leave no entry (record drops it on a throw). */
+class NotRecorded extends Error {}
+
 function parseStashes(output: string): IStash[] {
 	return output
 		.split('\n')
@@ -64,15 +67,39 @@ export function useStash() {
 
 	// useUndo() is called inside each action, not at the top: useUndo itself calls useStash().
 	async function stashSave(message?: string): Promise<void> {
-		let created = '';
+		let
+			created = '',
+			unknown = false;
 
-		await useUndo().record(message ? `stash "${message}"` : 'stash changes', 'custom', async () => {
-			const previous = await topStash(callGit);
-			await gitStashSave(message);
-			const top = await topStash(callGit);
-			// "No local changes to save" creates nothing; the top stash is then someone else's.
-			created = top !== previous ? top : '';
-		}, stashSaveTransition(message, () => created));
+		try {
+			await useUndo().record(message ? `stash "${message}"` : 'stash changes', 'custom', async () => {
+				const previous = await topStash(callGit).catch(() => null);
+				await gitStashSave(message);
+				const top = previous === null ? null : await topStash(callGit).catch(() => null);
+
+				if (top === null) {
+					// Saved, but which stash is ours is unknown: no entry, rather than one whose
+					// undo pops a stranger's stash.
+					unknown = true;
+					throw new NotRecorded();
+				}
+				if (top === previous) {
+					// "No local changes to save": nothing happened, so no entry and the redo
+					// stack stays as it is.
+					throw new NotRecorded();
+				}
+				created = top;
+			}, stashSaveTransition(message, () => created));
+		}
+		catch (error) {
+			if (!(error instanceof NotRecorded)) {
+				throw error;
+			}
+			if (unknown) {
+				// refs/stash moved through GitYak; without this the next check calls it external.
+				await useUndo().touch();
+			}
+		}
 		await loadStashes();
 	}
 

@@ -48,3 +48,18 @@ describe('useGit.applyPatch', () => {
 		expect(gitArgs()).toEqual([args]);
 	});
 });
+
+describe('useGit discard helpers', () => {
+	// A glob character in a name must not widen the discard: `test[1].txt` would match test1.txt.
+	it('restores a tracked file as a literal pathspec', async () => {
+		await useGit().discardFile('test[1].txt');
+
+		expect(gitArgs()).toEqual([['restore', '--', ':(literal)test[1].txt']]);
+	});
+
+	it('deletes an untracked file as a literal pathspec', async () => {
+		await useGit().deleteUntrackedFile(' lead[*].txt');
+
+		expect(gitArgs()).toEqual([['clean', '-f', '--', ':(literal) lead[*].txt']]);
+	});
+});

@@ -255,10 +255,8 @@ export function useWorkingTree() {
 		}
 
 		if (backup) {
-			const {blob, mode} = backup;
-
 			await useUndo().record(`${untracked ? 'delete' : 'discard'} ${filePath}`, 'custom', discard,
-				before => discardFileTransition(filePath, blob, mode, untracked, before));
+				discardFileTransition(filePath, backup, untracked));
 		}
 		else {
 			await discard();
