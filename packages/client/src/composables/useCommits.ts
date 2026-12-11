@@ -65,6 +65,20 @@ let lastSignature = '';
 let generation = 0;
 // Shared by every caller, so loads requested from several components never run side by side.
 let loadCommitsOnce: (() => Promise<void>) | null = null;
+// The page being appended right now; a second caller waits for it instead of returning early.
+let loadMoreInFlight: Promise<void> | null = null;
+
+export interface IRevealRequest {
+	/** Bumped on every request, so revealing the same commit twice still scrolls to it. */
+	seq: number
+	hash: string
+}
+
+/** Outcome of `revealRef`: on screen, not in the loaded history (search/limit), or no such ref. */
+export type TRevealResult = 'shown' | 'hidden' | 'missing' | 'cancelled';
+
+// The commit the history should scroll to and flash; CommitHistory owns the scrolling.
+const revealRequest = shallowRef<IRevealRequest | null>(null);
 
 // Raising the limit in Settings after the history hit it lets scrolling load further again.
 watch(useHistorySettings().maxCommits, max => {
@@ -376,7 +390,15 @@ export function useCommits() {
 	}
 
 	/** Appends the next page of history below the commits already loaded. */
-	async function loadMore(): Promise<void> {
+	function loadMore(): Promise<void> {
+		loadMoreInFlight ??= doLoadMore().finally(() => {
+			loadMoreInFlight = null;
+		});
+
+		return loadMoreInFlight;
+	}
+
+	async function doLoadMore(): Promise<void> {
 		if (allLoaded.value || isLoadingMore.value) {
 			return;
 		}
@@ -428,6 +450,39 @@ export function useCommits() {
 
 	function selectCommit(hash: string): void {
 		selectedHashes.value = [hash];
+	}
+
+	/**
+	 * Selects the commit a ref (`refs/heads/…`, `refs/remotes/…`, `refs/tags/…`) points at and
+	 * asks the history to scroll to it. The history pages in date order, so an old commit may lie
+	 * below what is loaded: pages are appended until it turns up or the history runs out.
+	 */
+	async function revealRef(refName: string): Promise<TRevealResult> {
+		const projectId = currentProject.value?.id;
+		// `^{commit}` peels an annotated tag to the commit it tags.
+		const hash = await callGit('rev-parse', '--verify', '--quiet', `${refName}^{commit}`)
+			.then(out => out.trim())
+			.catch(() => '');
+
+		if (currentProject.value?.id !== projectId) return 'cancelled';
+		if (!hash) return 'missing';
+
+		while (!commitMap.value.has(hash) && !allLoaded.value) {
+			const before = loadedCount;
+
+			await loadMore();
+
+			if (currentProject.value?.id !== projectId) return 'cancelled';
+			// A reload replaced the history meanwhile and the page was dropped; stop rather than spin.
+			if (loadedCount === before && !allLoaded.value) break;
+		}
+
+		if (!commitMap.value.has(hash)) return 'hidden';
+
+		selectCommit(hash);
+		revealRequest.value = {seq: (revealRequest.value?.seq ?? 0) + 1, hash};
+
+		return 'shown';
 	}
 
 	function toggleCommitSelection(hash: string): void {
@@ -521,6 +576,8 @@ export function useCommits() {
 		loadCommits,
 		loadMore,
 		selectCommit,
+		revealRef,
+		revealRequest: shallowReadonly(revealRequest),
 		toggleCommitSelection,
 		clearSelection,
 		loadCommitDetails,

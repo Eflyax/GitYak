@@ -79,7 +79,7 @@ test('an invalid branch name is reported in the modal and creates nothing', asyn
 	expect(repo.run('branch --show-current').trim()).toBe('master');
 });
 
-test('clicking a local branch in the sidebar checks it out', async ({page, repo, openRepo}) => {
+test('double-clicking a local branch in the sidebar checks it out', async ({page, repo, openRepo}) => {
 	repo.commit('Initial', {'README.md': '# repo\n'});
 	repo.branch('other');
 
@@ -87,7 +87,7 @@ test('clicking a local branch in the sidebar checks it out', async ({page, repo,
 	await waitForRepoLoaded(page);
 	await waitForCommitRow(page, 'Initial');
 
-	await sidebarLocalBranch(page, 'other').click();
+	await sidebarLocalBranch(page, 'other').dblclick();
 
 	await expect.poll(() => repo.run('branch --show-current').trim(), {timeout: 10_000})
 		.toBe('other');

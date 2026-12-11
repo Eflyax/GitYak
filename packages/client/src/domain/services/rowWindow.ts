@@ -68,3 +68,11 @@ export function scrollTopToReveal(
 
 	return null;
 }
+
+/**
+ * The scroll offset that puts a row of a fixed-height list in the middle of the viewport, for
+ * a jump to a row the user has to find by eye. Never above the top of the list.
+ */
+export function scrollTopToCenter(viewportHeight: number, index: number, rowHeight: number): number {
+	return Math.max(0, Math.round(index * rowHeight - (viewportHeight - rowHeight) / 2));
+}

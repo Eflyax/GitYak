@@ -12,6 +12,7 @@
 			class="commit-row"
 			:class="{
 				'commit-row--selected': isSelected,
+				'commit-row--flash': isFlashing,
 				'commit-row--conflict': commit.hash === 'WORKING_TREE' && hasUnresolvedConflicts,
 			}"
 			:style="{
@@ -80,6 +81,8 @@ const ROW_HEIGHT = 28;
 const props = defineProps<{
 	commit: ICommit
 	isSelected?: boolean
+	/** Briefly pulsed after a jump to this commit from the sidebar. */
+	isFlashing?: boolean
 	/** Width of the refs + graph columns; the message block starts after them. */
 	offset: number
 }>();
@@ -123,6 +126,10 @@ const {formatDate} = useDateFormat();
 
 	&--selected {
 		box-shadow: inset 0 0 0 999px rgba(48, 160, 191, 0.4)
+	}
+
+	&--flash {
+		animation: commit-row-flash 1.2s ease-out;
 	}
 
 	&--conflict {
@@ -200,6 +207,18 @@ const {formatDate} = useDateFormat();
 		font-family: monospace;
 		font-size: 11px;
 		line-height: 15px;
+	}
+}
+
+@keyframes commit-row-flash {
+	0%, 50% {
+		outline: 2px solid $color-accent;
+		outline-offset: -2px;
+	}
+
+	100% {
+		outline: 2px solid transparent;
+		outline-offset: -2px;
 	}
 }
 </style>

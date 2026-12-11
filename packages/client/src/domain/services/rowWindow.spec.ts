@@ -1,5 +1,5 @@
 import {describe, it, expect} from 'vitest';
-import {computeRowWindow, edgesInWindow, scrollTopToReveal} from './rowWindow';
+import {computeRowWindow, edgesInWindow, scrollTopToCenter, scrollTopToReveal} from './rowWindow';
 
 describe('computeRowWindow', () => {
 	it('covers the viewport plus the overscan on both sides', () => {
@@ -59,5 +59,16 @@ describe('scrollTopToReveal', () => {
 
 	it('scrolls down so a row below the viewport sits at its bottom', () => {
 		expect(scrollTopToReveal(0, 280, 10, 28)).toBe(28);
+	});
+});
+
+describe('scrollTopToCenter', () => {
+	it('puts the row in the middle of the viewport', () => {
+		// Row 100 spans 2800-2828; a 280px viewport centred on it starts at 2674.
+		expect(scrollTopToCenter(280, 100, 28)).toBe(2674);
+	});
+
+	it('does not scroll above the first row', () => {
+		expect(scrollTopToCenter(280, 2, 28)).toBe(0);
 	});
 });

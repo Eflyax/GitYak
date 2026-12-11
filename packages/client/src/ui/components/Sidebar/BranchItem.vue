@@ -5,9 +5,11 @@
 		:class="{
 			'branch-item--active': isActive,
 			'branch-item--remote': isRemote,
+			'branch-item--selected': isSelected,
 		}"
 		draggable="true"
 		@click="emit('select')"
+		@dblclick="emit('checkout')"
 		@dragstart.stop="onDragStart"
 		@dragover.prevent="onDragOver"
 		@dragleave="onDragLeave"
@@ -45,13 +47,18 @@ const props = defineProps<{
 	color: string
 	isActive?: boolean
 	isRemote?: boolean
+	/** Clicked in the sidebar, and its commit is the one selected in the history. */
+	isSelected?: boolean
 	upstream?: string
 	ahead?: number
 	behind?: number
 }>();
 
 const emit = defineEmits<{
+	/** Single click: show the branch's commit in the history. */
 	select: []
+	/** Double click: check the branch out. */
+	checkout: []
 }>();
 
 const {dragSource, startDrag, endDrag} = useDragRef();
@@ -141,6 +148,12 @@ function onDrop(e: DragEvent): void {
 	&--active {
 		color: $text-primary;
 		font-weight: 500;
+	}
+
+	&--selected,
+	&--selected:hover {
+		background-color: rgba($color-accent, 0.2);
+		color: $text-primary;
 	}
 
 	&--drop-target {

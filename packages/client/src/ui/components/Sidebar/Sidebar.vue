@@ -63,10 +63,12 @@
 						:name="branch.name"
 						:color="branchColor(branch.name)"
 						:is-active="branch.isCurrent"
+						:is-selected="isSelectedRef(`refs/heads/${branch.name}`)"
 						:upstream="branch.upstream"
 						:ahead="branch.ahead"
 						:behind="branch.behind"
-						@select="switchBranch(branch.name)"
+						@select="reveal(`refs/heads/${branch.name}`, branch.name)"
+						@checkout="switchBranch(branch.name)"
 						@contextmenu.prevent="contextMenuRef($event, localRefTarget(branch.name))"
 					/>
 				</template>
@@ -107,7 +109,8 @@
 						:name="branch.name"
 						:color="branchColor(shortBranchName(branch.name))"
 						:is-remote="true"
-						@select="() => {}"
+						:is-selected="isSelectedRef(`refs/remotes/${branch.name}`)"
+						@select="reveal(`refs/remotes/${branch.name}`, branch.name)"
 						@contextmenu.prevent="contextMenuRef($event, remoteRefTarget(branch.name))"
 					/>
 				</template>
@@ -140,6 +143,8 @@
 						:key="tag.name"
 						test-id="tag-item"
 						class="sidebar__tag-item"
+						:class="{'sidebar__tag-item--selected': isSelectedRef(`refs/tags/${tag.name}`)}"
+						@click="reveal(`refs/tags/${tag.name}`, tag.name)"
 						@contextmenu.prevent="contextMenuRef($event, {name: tag.name, isLocal: true, remotes: remoteTagSet.has(tag.name) ? ['origin'] : [], isTag: true})"
 					>
 						<Icon
@@ -179,11 +184,45 @@ import {useLayout} from '@/composables/useLayout';
 import {useBranches} from '@/composables/useBranches';
 import {useTags} from '@/composables/useTags';
 import {useContextMenu} from '@/composables/useContextMenu';
+import {useCommits} from '@/composables/useCommits';
+import {useNotify} from '@/composables/useNotify';
 
 const {sidebarCollapsed, collapseSidebar, expandSidebar} = useLayout();
 const {branches, switchBranch, loadBranches} = useBranches();
 const {tags, remoteTagSet} = useTags();
 const {contextMenuRef} = useContextMenu();
+const {revealRef, revealRequest, selectedHashes, isSearching} = useCommits();
+const notify = useNotify();
+
+// The ref last clicked here and the commit it led to. It stays marked while that commit is the
+// one selected in the history; selecting anything else there drops the mark.
+const clickedRef = ref<{name: string; hash: string} | null>(null);
+
+function isSelectedRef(refName: string): boolean {
+	const clicked = clickedRef.value;
+
+	return !!clicked && clicked.name === refName &&
+		selectedHashes.value.length === 1 && selectedHashes.value[0] === clicked.hash;
+}
+
+// Shows the commit a branch or tag points at in the history. A commit outside the loaded
+// history (filtered out by a search, or past the commit limit) cannot be scrolled to; say why.
+async function reveal(refName: string, label: string): Promise<void> {
+	const result = await revealRef(refName);
+
+	clickedRef.value = result === 'shown' && revealRequest.value
+		? {name: refName, hash: revealRequest.value.hash}
+		: null;
+
+	if (result === 'missing') {
+		notify.warning(`${label} no longer exists`);
+	}
+	else if (result === 'hidden') {
+		notify.info(isSearching.value
+			? `The commit of ${label} is not among the search results`
+			: `The commit of ${label} is beyond the history limit - it can be raised in Settings`);
+	}
+}
 
 function toggle(): void {
 	if (sidebarCollapsed.value) {
@@ -360,6 +399,12 @@ const filteredTags = computed(() => {
 		&:hover {
 			background-color: rgba($text-white, 0.05);
 			color: $text-secondary;
+		}
+
+		&--selected,
+		&--selected:hover {
+			background-color: rgba($color-accent, 0.2);
+			color: $text-primary;
 		}
 	}
 

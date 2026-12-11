@@ -150,6 +150,7 @@
 						:key="commit.hash"
 						:commit="commit"
 						:is-selected="selectedHashes.includes(commit.hash)"
+						:is-flashing="flashHash === commit.hash"
 						:offset="totalLeftMargin"
 						@select="handleSelectCommit(commit, $event)"
 						@contextmenu="onContextMenu(commit, $event)"
@@ -219,7 +220,7 @@ import {useCommands} from '@/composables/useCommands';
 import {useRepoMaintenance} from '@/composables/useRepoMaintenance';
 import type {ICommit} from '@/domain';
 import {isTerminalTarget} from '@/composables/useKeyboard';
-import {computeRowWindow, scrollTopToReveal} from '@/domain/services/rowWindow';
+import {computeRowWindow, scrollTopToCenter, scrollTopToReveal} from '@/domain/services/rowWindow';
 
 
 const ROW_HEIGHT = 28;
@@ -231,7 +232,7 @@ const OVERSCAN = 10;
 const message = useMessage();
 const {
 	commits, selectedHashes, selectCommit, toggleCommitSelection, loadCommits, search, isSearching,
-	searchQuery, loadMore, allLoaded, isLoadingMore, limitReached, maxLevel,
+	searchQuery, loadMore, allLoaded, isLoadingMore, limitReached, maxLevel, revealRequest,
 } = useCommits();
 
 const {loadStatus, hasChanges, conflictDetected} = useWorkingTree();
@@ -493,6 +494,39 @@ function scrollCommitIntoView(index: number): void {
 	}
 }
 
+// How long a commit jumped to from the sidebar keeps its flash.
+const FLASH_MS = 1200;
+const flashHash = ref<string | null>(null);
+let flashTimer: ReturnType<typeof setTimeout> | undefined;
+
+// A branch or tag clicked in the sidebar: bring its commit into the middle of the history
+// (unless it is already on screen) and flash it, so the eye finds it.
+watch(revealRequest, request => {
+	if (!request) return;
+
+	setActive('commits');
+
+	void nextTick(() => {
+		const el = scrollEl.value;
+		const index = visibleCommits.value.findIndex(c => c.hash === request.hash);
+
+		if (!el || index === -1) return;
+
+		if (scrollTopToReveal(el.scrollTop, el.clientHeight, index, ROW_HEIGHT) !== null) {
+			el.scrollTop = scrollTopToCenter(el.clientHeight, index, ROW_HEIGHT);
+		}
+
+		// Cleared first, so a second click on the same ref restarts the animation.
+		flashHash.value = null;
+		clearTimeout(flashTimer);
+
+		void nextTick(() => {
+			flashHash.value = request.hash;
+			flashTimer = setTimeout(() => { flashHash.value = null; }, FLASH_MS);
+		});
+	});
+});
+
 function moveCommit(delta: number): void {
 	const list = visibleCommits.value;
 
@@ -576,6 +610,7 @@ onUnmounted(() => {
 	document.removeEventListener('keydown', onKeydown);
 	resizeObserver.disconnect();
 	cancelAnimationFrame(frame);
+	clearTimeout(flashTimer);
 	scrollEl.value?.removeEventListener('scroll', onScroll);
 });
 
