@@ -59,6 +59,8 @@ interface IFakeRepo {
 	porcelain: Array<string>;
 	missing: Set<string>;
 	mergeReadTreeFails: boolean;
+	rejectOnce: string | null; // the next call whose joined args start with this rejects
+	onCall: ((args: Array<string>) => void) | null;
 }
 
 let repo: IFakeRepo;
@@ -71,6 +73,12 @@ function headSha(): string | undefined {
 
 async function fakeGit(...args: Array<string>): Promise<string> {
 	const [command, ...rest] = args;
+
+	repo.onCall?.(args);
+	if (repo.rejectOnce !== null && args.join(' ').startsWith(repo.rejectOnce)) {
+		repo.rejectOnce = null;
+		throw new Error(`fatal: ${command} failed`);
+	}
 
 	switch (command) {
 		case 'for-each-ref':
@@ -186,6 +194,8 @@ beforeEach(async () => {
 		porcelain: [],
 		missing: new Set(),
 		mergeReadTreeFails: false,
+		rejectOnce: null,
+		onCall: null,
 	};
 	operationKind.value = null;
 	currentProject.value = {id: 'p1'};
@@ -404,6 +414,19 @@ describe('useUndo.verify', () => {
 		expect(outcome).toEqual({status: 'done', label: 'commit "x"'});
 		expect(commands('reset')).toEqual([['reset', '--soft', SHA_A]]);
 		expect(repo.index).toBe(TREE_1);
+	});
+
+	// M1: write-tree takes index.lock; only record reads the index.
+	it('reads refs and HEAD without write-tree', async () => {
+		await recordDeleteBranch();
+		callGit.mockClear();
+
+		await useUndo().verify();
+		await useUndo().touch();
+		await useUndo().undo();
+
+		expect(commands('for-each-ref').length).toBeGreaterThan(0);
+		expect(commands('write-tree')).toEqual([]);
 	});
 
 	it('touch() after a tag change keeps the stack and moves expected', async () => {
@@ -735,6 +758,74 @@ describe('useUndo transitions: custom', () => {
 	});
 });
 
+describe('useUndo writes only what the entry changed (R12)', () => {
+	it('leaves a tag that a fetch added after the entry alone', async () => {
+		await recordDeleteBranch();
+		repo.refs.set('refs/tags/v9', SHA_C);
+		await useUndo().touch();
+		callGit.mockClear();
+
+		expect(await useUndo().undo()).toEqual({status: 'done', label: 'delete branch feature/x'});
+
+		expect(commands('update-ref')).toEqual([['update-ref', 'refs/heads/feature/x', SHA_F]]);
+		expect(repo.refs.get('refs/tags/v9')).toBe(SHA_C);
+	});
+
+	it('leaves the fetched tag alone on redo too', async () => {
+		await recordDeleteBranch();
+		await useUndo().undo();
+		repo.refs.set('refs/tags/v9', SHA_C);
+		await useUndo().touch();
+		callGit.mockClear();
+
+		expect(await useUndo().redo()).toEqual({status: 'done', label: 'delete branch feature/x'});
+
+		expect(commands('update-ref')).toEqual([['update-ref', '-d', 'refs/heads/feature/x']]);
+		expect(repo.refs.get('refs/tags/v9')).toBe(SHA_C);
+	});
+});
+
+describe('useUndo partial failures (M6)', () => {
+	it('reports failed when a built-in step rejects and a retry finishes from the partial state', async () => {
+		await useUndo().record('commit "x"', 'soft', commit(SHA_B, TREE_2));
+		repo.rejectOnce = 'reset --soft';
+		callGit.mockClear();
+
+		const first = await useUndo().undo();
+
+		expect(first).toEqual({status: 'failed', label: 'commit "x"', message: 'fatal: reset failed'});
+		expect(commands('update-ref')).toEqual([['update-ref', 'refs/heads/main', SHA_A]]);
+		expect(useUndo().undoLabel.value).toBe('commit "x"');
+		expect(useUndo().busy.value).toBe(false);
+		callGit.mockClear();
+
+		const retry = await useUndo().undo();
+
+		expect(retry).toEqual({status: 'done', label: 'commit "x"'});
+		expect(writes()).toEqual([
+			['symbolic-ref', 'HEAD', 'refs/heads/main'],
+			['reset', '--soft', SHA_A],
+			['read-tree', TREE_1],
+		]);
+		expect(repo.refs.get('refs/heads/main')).toBe(SHA_A);
+		expect(repo.index).toBe(TREE_1);
+	});
+
+	it('reports failed, not needs-confirm, when read-tree -m -u rejects on a clean tree', async () => {
+		await useUndo().record('checkout feature/x', 'checkout', async () => {
+			repo.symbolic = 'refs/heads/feature/x';
+		});
+		repo.mergeReadTreeFails = true;
+		callGit.mockClear();
+
+		const outcome = await useUndo().undo();
+
+		expect(outcome).toMatchObject({status: 'failed', label: 'checkout feature/x'});
+		expect(writes()).toEqual([['read-tree', '-m', '-u', SHA_F, SHA_A]]);
+		expect(useUndo().undoLabel.value).toBe('checkout feature/x');
+	});
+});
+
 describe('useUndo pending entries', () => {
 	async function startConflictedMerge(): Promise<void> {
 		await expect(useUndo().record('merge feature/x into main', 'checkout', async () => {
@@ -783,6 +874,39 @@ describe('useUndo pending entries', () => {
 		expect(useUndo().undoLabel.value).toBe('delete branch feature/x');
 	});
 
+	it('an unrelated failure during the conflict keeps the original pending entry', async () => {
+		await startConflictedMerge();
+
+		await expect(useUndo().record('checkout main', 'checkout', async () => {
+			throw new Error('error: you need to resolve your current index first');
+		})).rejects.toThrow('resolve');
+
+		repo.refs.set('refs/heads/main', SHA_C);
+		repo.index = TREE_2;
+		operationKind.value = null;
+		await settle();
+
+		expect(useUndo().undoLabel.value).toBe('merge feature/x into main');
+		expect(await useUndo().undo()).toEqual({status: 'done', label: 'merge feature/x into main'});
+		expect(await useUndo().undo()).toEqual({status: 'empty'});
+	});
+
+	it('a recorded action that concludes the operation folds into the pending entry', async () => {
+		await startConflictedMerge();
+
+		await useUndo().record('commit "Merge feature/x"', 'soft', async () => {
+			repo.refs.set('refs/heads/main', SHA_C);
+			repo.index = TREE_2;
+			operationKind.value = null;
+		});
+		await settle();
+
+		expect(useUndo().undoLabel.value).toBe('merge feature/x into main');
+		expect(await useUndo().undo()).toEqual({status: 'done', label: 'merge feature/x into main'});
+		expect(repo.refs.get('refs/heads/main')).toBe(SHA_A);
+		expect(await useUndo().undo()).toEqual({status: 'empty'});
+	});
+
 	it('discardPending() before the operation ends records nothing', async () => {
 		await startConflictedMerge();
 
@@ -795,7 +919,70 @@ describe('useUndo pending entries', () => {
 	});
 });
 
+describe('useUndo record during a transition (M2)', () => {
+	it('runs the action unrecorded and keeps the redo stack', async () => {
+		const inner = vi.fn(async () => {});
+		const custom: ICustomTransition = {
+			undo: async () => {
+				await useUndo().record('stash "inner"', 'custom', inner);
+			},
+			redo: async () => {},
+		};
+		await useUndo().record('drop stash "wip"', 'custom', async () => {}, custom);
+
+		expect(await useUndo().undo()).toEqual({status: 'done', label: 'drop stash "wip"'});
+
+		expect(inner).toHaveBeenCalledOnce();
+		expect(useUndo().undoLabel.value).toBeNull();
+		expect(useUndo().redoLabel.value).toBe('drop stash "wip"');
+	});
+});
+
 describe('useUndo project switch', () => {
+	it('records nothing when the project changes while the action runs', async () => {
+		await useUndo().record('delete branch feature/x', 'none', async () => {
+			repo.refs.delete('refs/heads/feature/x');
+			currentProject.value = {id: 'p2'};
+		});
+		await settle();
+
+		expect(useUndo().undoLabel.value).toBeNull();
+	});
+
+	it('leaves no pending entry when the project changes during a conflicted action', async () => {
+		await expect(useUndo().record('merge feature/x into main', 'checkout', async () => {
+			currentProject.value = {id: 'p2'};
+			operationKind.value = 'merge';
+			throw new Error('CONFLICT');
+		})).rejects.toThrow('CONFLICT');
+		await settle();
+
+		operationKind.value = null;
+		await settle();
+
+		expect(useUndo().busy.value).toBe(false);
+		expect(useUndo().undoLabel.value).toBeNull();
+	});
+
+	it('stops an undo before writing when the project changes mid-transition', async () => {
+		await recordDeleteBranch();
+		repo.onCall = args => {
+			if (args[0] === 'cat-file') {
+				currentProject.value = {id: 'p2'};
+			}
+		};
+		callGit.mockClear();
+
+		const outcome = await useUndo().undo();
+
+		expect(outcome).toEqual({status: 'external'});
+		expect(writes()).toEqual([]);
+		expect(repo.refs.has('refs/heads/feature/x')).toBe(false);
+		expect(useUndo().undoLabel.value).toBeNull();
+		expect(useUndo().redoLabel.value).toBeNull();
+	});
+
+
 	it('clears the stacks when the current project changes', async () => {
 		await recordDeleteBranch();
 

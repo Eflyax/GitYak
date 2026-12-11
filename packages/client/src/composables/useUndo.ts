@@ -1,6 +1,6 @@
 import {computed, effectScope, readonly, ref, shallowRef, watch} from 'vue';
 import {parseSnapshot, refUpdates, shasToVerify, sameRefsAndHead} from '@/domain/services/undoSnapshot';
-import type {ISnapshot} from '@/domain/services/undoSnapshot';
+import type {IRefUpdate, ISnapshot} from '@/domain/services/undoSnapshot';
 import {useGit} from './useGit';
 import {useWorkingTree} from './useWorkingTree';
 import {useProject} from './useProject';
@@ -18,9 +18,17 @@ import {useStash} from './useStash';
  */
 export type TWorktreeMode = 'none' | 'soft' | 'checkout' | 'hard' | 'custom';
 
+type TCallGit = (...args: string[]) => Promise<string>;
+
 export interface ITransitionContext {
-	callGit: (...args: string[]) => Promise<string>;
-	/** Steps 1-2 of a transition: local branches and tags, then HEAD (symbolic or detached). */
+	/** Refuses to run once the user switched projects, so a transition never spans two repos. */
+	callGit: TCallGit;
+	/**
+	 * Steps 1-2 of a transition: local branches and tags, then HEAD (symbolic or detached).
+	 * Only the refs this entry changed are written: the difference between the entry's other end
+	 * (`after` when undoing, `before` when redoing) and `to`, minus what the repository already
+	 * has. Refs that appeared since (tags auto-followed by a fetch) are left alone.
+	 */
 	restoreRefsAndHead(to: ISnapshot): Promise<void>;
 	/** `read-tree <to.index>`; does nothing when the snapshot has no index tree. */
 	restoreIndex(to: ISnapshot): Promise<void>;
@@ -106,19 +114,37 @@ function countLines(output: string): number {
 	return output.split('\n').filter(line => line.trim() !== '').length;
 }
 
-async function readSnapshot(): Promise<ISnapshot> {
-	const {callGit} = useGit();
+/** Thrown by the transition's `callGit` once `currentProject` is no longer the one it started in. */
+class ProjectSwitched extends Error {
+	constructor() {
+		super('The project changed during undo');
+		this.name = 'ProjectSwitched';
+	}
+}
 
+/**
+ * `withIndex: false` skips `write-tree`, which takes index.lock and can collide with staging;
+ * the external-change check ignores the index anyway, so only `record` needs it.
+ */
+async function readState(git: TCallGit, withIndex: boolean): Promise<ISnapshot> {
 	const [forEachRef, symbolicHead, headSha, indexTree] = await Promise.all([
-		callGit('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/tags', 'refs/stash'),
+		git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', 'refs/tags', 'refs/stash'),
 		// Exit 1 means a detached HEAD; the transport rejects on any non-zero exit.
-		callGit('symbolic-ref', '-q', 'HEAD').then(out => out.trim() || null, () => null),
-		callGit('rev-parse', 'HEAD').then(out => out.trim()),
+		git('symbolic-ref', '-q', 'HEAD').then(out => out.trim() || null, () => null),
+		git('rev-parse', 'HEAD').then(out => out.trim()),
 		// Fails while the index has unmerged entries; the transition then leaves the index alone.
-		callGit('write-tree').then(out => out.trim() || null, () => null),
+		withIndex ? git('write-tree').then(out => out.trim() || null, () => null) : Promise.resolve(null),
 	]);
 
 	return parseSnapshot({forEachRef, symbolicHead, headSha, indexTree});
+}
+
+function readSnapshot(): Promise<ISnapshot> {
+	return readState(useGit().callGit, true);
+}
+
+function readRefsAndHead(): Promise<ISnapshot> {
+	return readState(useGit().callGit, false);
 }
 
 function clear(why?: 'external'): void {
@@ -185,6 +211,7 @@ export function useUndo() {
 	const
 		{callGit} = useGit(),
 		{operationKind, loadStatus} = useWorkingTree(),
+		{currentProject} = useProject(),
 		{loadBranches} = useBranches(),
 		{loadCommits} = useCommits(),
 		{loadStashes} = useStash();
@@ -202,9 +229,17 @@ export function useUndo() {
 	): Promise<T> {
 		depth++;
 		try {
-			if (depth > 1) {
+			// Nested in another record, inside an undo/redo, or while a merge/rebase is stopped:
+			// the action belongs to what is already running (a commit that concludes a merge is
+			// folded into the pending entry, which the operationKind watcher closes).
+			if (depth > 1 || transitioning.value || operationKind.value !== null || pending.value !== null) {
 				return await run();
 			}
+
+			// callGit resolves the repository at call time; a switch mid-action must not mix repos.
+			const
+				projectId = currentProject.value?.id,
+				sameProject = (): boolean => currentProject.value?.id === projectId;
 
 			let before: ISnapshot;
 			try {
@@ -221,7 +256,7 @@ export function useUndo() {
 			}
 			catch (error) {
 				// The wrappers reload status before rethrowing, so a conflict shows up here.
-				if (operationKind.value !== null) {
+				if (operationKind.value !== null && sameProject()) {
 					pending.value = {label, before, worktree, custom};
 				}
 				throw error;
@@ -235,7 +270,9 @@ export function useUndo() {
 				return result;
 			}
 
-			pushEntry({label, before, after, worktree, custom});
+			if (sameProject()) {
+				pushEntry({label, before, after, worktree, custom});
+			}
 			return result;
 		}
 		finally {
@@ -249,7 +286,7 @@ export function useUndo() {
 		}
 
 		try {
-			expected.value = await readSnapshot();
+			expected.value = await readRefsAndHead();
 		}
 		catch {
 			// The next verify() compares against the old snapshot and clears if it must.
@@ -265,7 +302,7 @@ export function useUndo() {
 
 		let current: ISnapshot;
 		try {
-			current = await readSnapshot();
+			current = await readRefsAndHead();
 		}
 		catch {
 			return;
@@ -283,49 +320,67 @@ export function useUndo() {
 		pending.value = null;
 	}
 
-	async function dirtyFileCount(): Promise<number> {
-		return countLines(await callGit('status', '--porcelain'));
+	async function dirtyFileCount(git: TCallGit): Promise<number> {
+		return countLines(await git('status', '--porcelain'));
 	}
 
-	async function restoreRefsAndHead(from: ISnapshot, to: ISnapshot): Promise<void> {
-		for (const update of refUpdates(from, to)) {
+	// R12: only the refs the entry itself changed, and only where the repository differs from the
+	// target - a retry after a partial failure skips what is already done, and refs created since
+	// (fetched tags accepted by touch()) are neither deleted nor rewritten.
+	function entryRefUpdates(entry: IUndoEntry, direction: TDirection, current: ISnapshot, to: ISnapshot): Array<IRefUpdate> {
+		const from = direction === 'undo' ? entry.after : entry.before;
+
+		return refUpdates(from, to).filter(update => update.sha === null
+			? current.refs.has(update.ref)
+			: current.refs.get(update.ref) !== update.sha);
+	}
+
+	async function restoreRefsAndHead(git: TCallGit, updates: ReadonlyArray<IRefUpdate>, to: ISnapshot): Promise<void> {
+		for (const update of updates) {
 			if (update.sha === null) {
-				await callGit('update-ref', '-d', update.ref);
+				await git('update-ref', '-d', update.ref);
 			}
 			else {
-				await callGit('update-ref', update.ref, update.sha);
+				await git('update-ref', update.ref, update.sha);
 			}
 		}
 
 		if (to.head.branch !== null) {
-			await callGit('symbolic-ref', 'HEAD', `refs/heads/${to.head.branch}`);
+			await git('symbolic-ref', 'HEAD', `refs/heads/${to.head.branch}`);
 		}
 		else {
-			await callGit('update-ref', '--no-deref', 'HEAD', to.head.sha);
+			await git('update-ref', '--no-deref', 'HEAD', to.head.sha);
 		}
 	}
 
-	async function restoreIndex(to: ISnapshot): Promise<void> {
-		if (to.index !== null) {
-			await callGit('read-tree', to.index);
-		}
+	function restoreIndexWith(git: TCallGit): (to: ISnapshot) => Promise<void> {
+		return async to => {
+			if (to.index !== null) {
+				await git('read-tree', to.index);
+			}
+		};
 	}
 
 	async function goto(
+		git: TCallGit,
 		current: ISnapshot,
 		to: ISnapshot,
 		entry: IUndoEntry,
 		direction: TDirection,
 		force: boolean,
 	): Promise<void> {
+		const
+			restoreIndex = restoreIndexWith(git),
+			restoreRefs = (): Promise<void> => restoreRefsAndHead(git, entryRefUpdates(entry, direction, current, to), to);
+
 		switch (entry.worktree) {
 			case 'none':
-				await restoreRefsAndHead(current, to);
+				await restoreRefs();
 				return;
 
 			case 'soft':
-				await restoreRefsAndHead(current, to);
-				await callGit('reset', '--soft', to.head.sha);
+				await restoreRefs();
+				await git('reset', '--soft', to.head.sha);
 				await restoreIndex(to);
 				return;
 
@@ -334,10 +389,13 @@ export function useUndo() {
 				// block it nothing has been written yet.
 				let carried = true;
 				try {
-					await callGit('read-tree', '-m', '-u', current.head.sha, to.head.sha);
+					await git('read-tree', '-m', '-u', current.head.sha, to.head.sha);
 				}
 				catch (error) {
-					const dirtyFiles = await dirtyFileCount();
+					if (error instanceof ProjectSwitched) {
+						throw error;
+					}
+					const dirtyFiles = await dirtyFileCount(git);
 					if (dirtyFiles === 0) {
 						throw error;
 					}
@@ -347,9 +405,9 @@ export function useUndo() {
 					carried = false;
 				}
 
-				await restoreRefsAndHead(current, to);
+				await restoreRefs();
 				if (!carried) {
-					await callGit('reset', '--hard', to.head.sha);
+					await git('reset', '--hard', to.head.sha);
 				}
 				await restoreIndex(to);
 				return;
@@ -357,14 +415,14 @@ export function useUndo() {
 
 			case 'hard': {
 				if (!force) {
-					const dirtyFiles = await dirtyFileCount();
+					const dirtyFiles = await dirtyFileCount(git);
 					if (dirtyFiles > 0) {
 						throw new NeedsConfirm(dirtyFiles);
 					}
 				}
 
-				await restoreRefsAndHead(current, to);
-				await callGit('reset', '--hard', to.head.sha);
+				await restoreRefs();
+				await git('reset', '--hard', to.head.sha);
 				await restoreIndex(to);
 				return;
 			}
@@ -375,8 +433,12 @@ export function useUndo() {
 				}
 
 				const ctx: ITransitionContext = {
-					callGit,
-					restoreRefsAndHead: target => restoreRefsAndHead(current, target),
+					callGit: git,
+					restoreRefsAndHead: target => restoreRefsAndHead(
+						git,
+						entryRefUpdates(entry, direction, current, target),
+						target,
+					),
 					restoreIndex,
 					force,
 				};
@@ -404,17 +466,19 @@ export function useUndo() {
 			return {status: 'busy'};
 		}
 
-		const {label} = entry;
+		const
+			{label} = entry,
+			projectId = currentProject.value?.id,
+			// Every git call of this transition goes through here: after a project switch it
+			// refuses before touching the other repository.
+			git: TCallGit = (...args) => currentProject.value?.id === projectId
+				? callGit(...args)
+				: Promise.reject(new ProjectSwitched());
+
 		transitioning.value = true;
 
 		try {
-			let current: ISnapshot;
-			try {
-				current = await readSnapshot();
-			}
-			catch (error) {
-				return {status: 'failed', label, message: errorMessage(error)};
-			}
+			const current = await readState(git, false);
 
 			if (expected.value === null || !sameRefsAndHead(current, expected.value)) {
 				clear('external');
@@ -423,36 +487,52 @@ export function useUndo() {
 
 			const to = direction === 'undo' ? entry.before : entry.after;
 
-			for (const sha of shasToVerify(to, refUpdates(current, to))) {
+			for (const sha of shasToVerify(to, entryRefUpdates(entry, direction, current, to))) {
 				try {
-					await callGit('cat-file', '-e', sha);
+					await git('cat-file', '-e', sha);
 				}
-				catch {
+				catch (error) {
+					if (error instanceof ProjectSwitched) {
+						throw error;
+					}
 					source.value = source.value.filter(candidate => candidate !== entry);
 					return {status: 'missing-object', label};
 				}
 			}
 
 			try {
-				await goto(current, to, entry, direction, force);
+				await goto(git, current, to, entry, direction, force);
 			}
 			catch (error) {
 				if (error instanceof NeedsConfirm) {
 					return {status: 'needs-confirm', label, dirtyFiles: error.dirtyFiles};
 				}
+				if (error instanceof ProjectSwitched) {
+					throw error;
+				}
 
 				// A half-done transition is the new baseline, so a retry goes on from there.
-				expected.value = await readSnapshot().catch(() => current);
+				expected.value = await readState(git, false).catch(() => current);
 				await refresh();
 				return {status: 'failed', label, message: errorMessage(error)};
 			}
 
 			source.value = source.value.filter(candidate => candidate !== entry);
 			target.value = [...target.value, entry].slice(-STACK_LIMIT);
-			expected.value = await readSnapshot().catch(() => to);
+			expected.value = await readState(git, false).catch(() => to);
 			await refresh();
 
 			return {status: 'done', label};
+		}
+		catch (error) {
+			if (error instanceof ProjectSwitched) {
+				// The stacks belonged to the previous repository. No 'external' reason: nothing
+				// happened to the repository that is open now.
+				clear();
+				return {status: 'external'};
+			}
+
+			return {status: 'failed', label, message: errorMessage(error)};
 		}
 		finally {
 			transitioning.value = false;
