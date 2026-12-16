@@ -167,7 +167,10 @@ export function useWorkingTree() {
 
 	async function doLoadStatus(): Promise<void> {
 		const [output, kind] = await Promise.all([
+			// Without --no-optional-locks, status rewrites .git/index to refresh its stat cache; the
+			// repo watcher reports that write as a change, which refreshes again - an endless loop.
 			callGit(
+				'--no-optional-locks',
 				'status',
 				'--porcelain',
 				'-z',
