@@ -234,16 +234,23 @@
 					</article>
 					<article>
 						<h3><span class="os-icon os-icon--linux" aria-hidden="true"></span>Ubuntu / Debian</h3>
-						<p>Install the package with apt, which also installs git and the SSH client when they are missing:</p>
-						<pre><code>sudo apt install ./GitYak-*-linux-x64.deb</code></pre>
-						<p>On Ubuntu 20.04 use the <strong>Ubuntu 20.04</strong> package; it is built for its older system libraries.</p>
+						<p>Install or update GitYak with one command in Terminal:</p>
+						<pre><code>curl -fsSL https://gityak.com/install.sh | bash</code></pre>
+						<p>
+							It picks the package for your system (the Ubuntu 20.04 build on older ones), checks its checksum and
+							installs it with apt, which also installs git and the SSH client when they are missing.
+							<a href="/install.sh">Read the script</a> first if you like, or install a downloaded package
+							yourself: <code>sudo apt install ./GitYak-*-linux-x64.deb</code>
+						</p>
 					</article>
 					<article>
-						<h3><span class="os-icon os-icon--windows" aria-hidden="true"></span>Windows <span class="badge">beta</span></h3>
+						<h3><span class="os-icon os-icon--windows" aria-hidden="true"></span>Windows</h3>
 						<p>
 							Windows SmartScreen may warn about an unknown publisher: choose <strong>More info → Run anyway</strong>.
-							GitYak needs <a href="https://git-scm.com/download/win" rel="noopener">Git for Windows</a>.
-							The Windows build is new and less tested than the others.
+						</p>
+						<p>
+							GitYak needs <a href="https://gitforwindows.org/" rel="noopener">Git for Windows</a>. When git is
+							missing, GitYak says so on startup and links to the download; restart GitYak after installing git.
 						</p>
 					</article>
 				</div>

@@ -25,7 +25,7 @@ export interface IReleasePlatformInfo {
 export const RELEASE_PLATFORMS: ReadonlyArray<IReleasePlatformInfo> = [
 	{platform: 'macos-arm64', fileSuffix: 'macos-arm64.dmg', label: 'macOS (Apple Silicon)', detail: 'M1 and newer'},
 	{platform: 'macos-x64', fileSuffix: 'macos-x64.dmg', label: 'macOS (Intel)', detail: 'Intel Macs'},
-	{platform: 'windows-x64', fileSuffix: 'windows-x64-setup.exe', label: 'Windows', detail: 'Windows 10 and 11, 64-bit', beta: true},
+	{platform: 'windows-x64', fileSuffix: 'windows-x64-setup.exe', label: 'Windows', detail: 'Windows 10 and 11, 64-bit'},
 	{platform: 'linux-x64', fileSuffix: 'linux-x64.deb', label: 'Ubuntu / Debian', detail: 'Ubuntu 22.04 and newer'},
 	{platform: 'linux-x64-focal', fileSuffix: 'linux-x64-focal.deb', label: 'Ubuntu 20.04', detail: 'Ubuntu 20.04 (focal)'},
 ];

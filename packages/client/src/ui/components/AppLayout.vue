@@ -113,6 +113,8 @@
 
 	<MissingProjectDialog />
 
+	<GitMissingDialog />
+
 	<HookOutputDialog
 		v-model:show="showHookOutput"
 		:success="hookOutputSuccess"
@@ -151,6 +153,7 @@ import CommandPalette from './CommandPalette/CommandPalette.vue';
 import RebaseModal from './RebaseModal.vue';
 import SafeDirectoryDialog from './SafeDirectoryDialog.vue';
 import MissingProjectDialog from './MissingProjectDialog.vue';
+import GitMissingDialog from './GitMissingDialog.vue';
 import HookOutputDialog from './HookOutputDialog.vue';
 import ThemeEditorBar from './ThemeEditor/ThemeEditorBar.vue';
 import ProjectsSunburst from './ProjectsSunburst/ProjectsSunburst.vue';
@@ -171,6 +174,8 @@ import {useUsageStatsStartup} from '@/composables/useUsageStats';
 import {isMacHost} from '@/infrastructure/platform';
 import {isTauri} from '@/infrastructure/tauri/isTauri';
 import {useUpdateCheck} from '@/composables/useUpdateCheck';
+import {useGitInstallation} from '@/composables/useGitInstallation';
+import {isLocalGitInstalled} from '@/infrastructure/tauri/localGit';
 
 const keyboard = useKeyboard();
 const {registerCommand, unregisterCommand, openPalette} = useCommands();
@@ -340,6 +345,11 @@ function setupDeepLinks(): void {
 }
 
 onMounted(() => {
+	// The desktop app runs the computer's own git for local repositories; without one it can
+	// only tell the user how to install it (and, on Windows, to restart afterwards).
+	if (isTauri) {
+		void useGitInstallation().check(isLocalGitInstalled);
+	}
 	openLastOpenProject();
 	setupDeepLinks();
 	updateNotifier.checkOnStartup();

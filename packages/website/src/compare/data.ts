@@ -50,7 +50,7 @@ export const CATEGORIES: ReadonlyArray<ICategory> = [
 				text('GPL-3.0'),
 			)},
 			{label: 'Platforms', cells: cells(
-				text('macOS, Windows (beta), Linux (.deb)'),
+				text('macOS, Windows, Linux (.deb)'),
 				text('macOS, Windows, Linux'),
 				text('macOS, Windows, Linux'),
 				text('macOS, Windows'),
